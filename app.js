@@ -26,9 +26,6 @@ async function createApp(options = {}) {
   app.use(express.static(path.join(__dirname, 'public')));
   app.use(cors());
 
-  const uploadsDir = path.join(__dirname, 'uploads');
-  require('fs').mkdirSync(uploadsDir, { recursive: true });
-
   app.get('/health', (req, res) => {
     res.status(200).json({ status: 'ok', service: 'awsNodeJsExpressBackend' });
   });
@@ -63,10 +60,6 @@ async function createApp(options = {}) {
   app.use('/admin/users', adminUsersRouter);
   app.use('/admin/client-projects', adminClientProjectsRouter);
   app.use('/property-management/api', propertyManagementRouter);
-  app.use(
-    '/property-management/uploads',
-    express.static(path.join(__dirname, 'uploads'))
-  );
 
   // error handler
   app.use(function (err, req, res, next) {

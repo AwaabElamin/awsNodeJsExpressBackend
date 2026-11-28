@@ -1,3 +1,5 @@
+const { isHttpUrl, isStoredKey, resolveFileUrl } = require("./propertyFiles");
+
 const MAX_PROPERTY_IMAGES = 10;
 
 // Returns the ordered photo list for a property, falling back to the legacy
@@ -25,19 +27,16 @@ const parseRetainedUrls = (raw) => {
   }
 };
 
-const uploadedFileUrls = (files) =>
-  (Array.isArray(files) ? files : []).map((file) => `/uploads/${file.filename}`);
-
-// Builds the final gallery: retained URLs first (in client order), then new
-// uploads. Only relative upload paths or http(s) URLs are accepted.
-const mergeImageUrls = (retained, files) => {
+// Builds the final gallery: retained values first (in client order), then the
+// keys of newly stored uploads. Only S3 keys or http(s) URLs are accepted.
+const mergeImageUrls = (retained, uploadedKeys) => {
   const seen = new Set();
   const result = [];
-  for (const url of [...(retained || []), ...uploadedFileUrls(files)]) {
+  for (const url of [...(retained || []), ...(Array.isArray(uploadedKeys) ? uploadedKeys : [])]) {
     if (typeof url !== "string") continue;
     const trimmed = url.trim();
     if (!trimmed || seen.has(trimmed)) continue;
-    if (!/^(\/uploads\/|https?:\/\/)/i.test(trimmed)) continue;
+    if (!isStoredKey(trimmed) && !isHttpUrl(trimmed)) continue;
     seen.add(trimmed);
     result.push(trimmed);
     if (result.length >= MAX_PROPERTY_IMAGES) break;
@@ -45,9 +44,25 @@ const mergeImageUrls = (retained, files) => {
   return result;
 };
 
+// Display URLs (signed for S3 keys) plus the raw keys the client must send back
+// when editing, so expiring signed URLs are never stored.
+const formatImages = async (property) => {
+  const keys = collectImageUrls(property);
+  const urls = await Promise.all(keys.map((key) => resolveFileUrl(key)));
+  const imageKeys = [];
+  const imageUrls = [];
+  keys.forEach((key, index) => {
+    if (!urls[index]) return;
+    imageKeys.push(key);
+    imageUrls.push(urls[index]);
+  });
+  return { imageUrl: imageUrls[0] || "", imageUrls, imageKeys };
+};
+
 module.exports = {
   MAX_PROPERTY_IMAGES,
   collectImageUrls,
+  formatImages,
   parseRetainedUrls,
   mergeImageUrls,
 };

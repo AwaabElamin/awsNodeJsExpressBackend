@@ -2,28 +2,21 @@ const express = require("express");
 const router = express.Router();
 const auth = require("../middleware/auth");
 const multer = require("multer");
-const path = require("path");
 const Property = require("../models/Property");
 const Tenant = require("../models/Tenant");
 const User = require("../models/User");
 const {
   MAX_PROPERTY_IMAGES,
   collectImageUrls,
+  formatImages,
   parseRetainedUrls,
   mergeImageUrls,
 } = require("../services/propertyImages");
+const { storeFile } = require("../services/propertyFiles");
 
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, path.join(__dirname, "../../uploads"));
-  },
-  filename: (req, file, cb) => {
-    const uniqueSuffix = Date.now() + "-" + Math.round(Math.random() * 1e9);
-    cb(null, "prop-" + uniqueSuffix + path.extname(file.originalname));
-  },
-});
+// Files are buffered and pushed to S3; the instance disk is ephemeral.
 const upload = multer({
-  storage,
+  storage: multer.memoryStorage(),
   limits: { fileSize: 1024 * 1024 * 5 },
   fileFilter: (req, file, cb) => {
     if (!["image/jpeg", "image/png", "image/webp"].includes(file.mimetype)) {
@@ -42,6 +35,26 @@ const uploadedFiles = (req) => [
   ...((req.files && req.files.image) || []),
   ...((req.files && req.files.images) || []),
 ];
+const storeUploads = (req) =>
+  Promise.all(uploadedFiles(req).map((file) => storeFile("properties", file)));
+
+const formatProperty = async (p) => ({
+  id: p._id,
+  name: p.name,
+  address: p.address,
+  type: p.type,
+  subType: p.sub_type,
+  status: p.status,
+  price: p.price,
+  area: p.area,
+  units: p.units,
+  bedrooms: p.bedrooms,
+  bathrooms: p.bathrooms,
+  ...(await formatImages(p)),
+  ownerId: p.owner_id?._id,
+  ownerName: p.owner_id?.name,
+  ownerships: p.ownerships,
+});
 
 router.get("/", auth, async (req, res) => {
   try {
@@ -62,26 +75,7 @@ router.get("/", auth, async (req, res) => {
       .populate("owner_id", "name")
       .sort({ created_at: -1 });
 
-    const formatted = properties.map((p) => ({
-      id: p._id,
-      name: p.name,
-      address: p.address,
-      type: p.type,
-      subType: p.sub_type,
-      status: p.status,
-      price: p.price,
-      area: p.area,
-      units: p.units,
-      bedrooms: p.bedrooms,
-      bathrooms: p.bathrooms,
-      imageUrl: p.image_url,
-      imageUrls: collectImageUrls(p),
-      ownerId: p.owner_id?._id,
-      ownerName: p.owner_id?.name,
-      ownerships: p.ownerships,
-    }));
-
-    res.json(formatted);
+    res.json(await Promise.all(properties.map(formatProperty)));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -105,11 +99,11 @@ router.post("/", auth, uploadImages, async (req, res) => {
 
   if (req.userData.role === "owner") ownerId = req.userData.userId;
 
-  const retained = parseRetainedUrls(req.body.imageUrls) || [];
-  if (req.body.imageUrl) retained.unshift(req.body.imageUrl);
-  const imageUrls = mergeImageUrls(retained, uploadedFiles(req));
-
   try {
+    const retained = parseRetainedUrls(req.body.imageUrls) || [];
+    if (req.body.imageUrl) retained.unshift(req.body.imageUrl);
+    const imageUrls = mergeImageUrls(retained, await storeUploads(req));
+
     await Property.create({
       name,
       address,
@@ -138,7 +132,7 @@ router.patch("/:id", auth, uploadImages, async (req, res) => {
     const body = req.body;
     if (body.ownerships) body.ownerships = JSON.parse(body.ownerships);
 
-    // Gallery: the client sends the retained URLs (in order) plus new files.
+    // Gallery: the client sends the retained keys/URLs (in order) plus new files.
     // When neither is present the existing photos are left untouched.
     const retained = parseRetainedUrls(body.imageUrls);
     const files = uploadedFiles(req);
@@ -148,7 +142,7 @@ router.patch("/:id", auth, uploadImages, async (req, res) => {
         ? retained
         : collectImageUrls((await Property.findById(id)) || {});
       if (body.imageUrl && retained === null) existing.unshift(body.imageUrl);
-      const imageUrls = mergeImageUrls(existing, files);
+      const imageUrls = mergeImageUrls(existing, await storeUploads(req));
       body.image_urls = imageUrls;
       body.image_url = imageUrls[0] || "";
     }

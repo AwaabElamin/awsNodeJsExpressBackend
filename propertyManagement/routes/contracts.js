@@ -2,22 +2,31 @@ const express = require("express");
 const router = express.Router();
 const auth = require("../middleware/auth");
 const multer = require("multer");
-const path = require("path");
 const mongoose = require("mongoose");
 const Contract = require("../models/Contract");
 const Tenant = require("../models/Tenant");
 const Property = require("../models/Property");
+const { resolveFileUrl, storeFile } = require("../services/propertyFiles");
 
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, path.join(__dirname, "../../uploads"));
-  },
-  filename: (req, file, cb) => {
-    const uniqueSuffix = Date.now() + "-" + Math.round(Math.random() * 1e9);
-    cb(null, "contract-" + uniqueSuffix + path.extname(file.originalname));
+const contractTypes = [
+  "application/pdf",
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+];
+// Files are buffered and pushed to S3; the instance disk is ephemeral.
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 1024 * 1024 * 10 },
+  fileFilter: (req, file, cb) => {
+    if (!contractTypes.includes(file.mimetype)) {
+      return cb(new Error("Contract files must be PDF, JPEG, PNG, WebP, DOC, or DOCX"));
+    }
+    cb(null, true);
   },
 });
-const upload = multer({ storage, limits: { fileSize: 1024 * 1024 * 10 } });
 
 router.get("/", auth, async (req, res) => {
   try {
@@ -26,7 +35,7 @@ router.get("/", auth, async (req, res) => {
       .populate("property_id", "name")
       .sort({ created_at: -1 });
 
-    const formatted = result.map((c) => ({
+    const formatted = await Promise.all(result.map(async (c) => ({
       id: c._id,
       contractNumber: c.contract_number,
       tenantId: c.tenant_id?._id,
@@ -37,8 +46,8 @@ router.get("/", auth, async (req, res) => {
       endDate: c.end_date.toISOString().split("T")[0],
       amount: c.amount,
       status: c.status,
-      fileUrl: c.file_url,
-    }));
+      fileUrl: await resolveFileUrl(c.file_url),
+    })));
     res.json(formatted);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -59,7 +68,12 @@ router.post("/", auth, upload.single("contractFile"), async (req, res) => {
     tenantNationalId,
   } = req.body;
 
-  let fileUrl = req.file ? `/uploads/${req.file.filename}` : null;
+  let fileUrl = null;
+  try {
+    if (req.file) fileUrl = await storeFile("contracts", req.file);
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
   const session = await mongoose.startSession();
   session.startTransaction();
 

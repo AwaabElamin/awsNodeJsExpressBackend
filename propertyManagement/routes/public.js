@@ -3,7 +3,7 @@ const { rateLimit } = require("express-rate-limit");
 const router = express.Router();
 const Property = require("../models/Property");
 const Inquiry = require("../models/Inquiry");
-const { collectImageUrls } = require("../services/propertyImages");
+const { formatImages } = require("../services/propertyImages");
 const inquiryLimit = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 10,
@@ -26,7 +26,7 @@ router.get("/properties", async (req, res) => {
     }
 
     const properties = await Property.find(query).sort({ created_at: -1 });
-    const formatted = properties.map((p) => ({
+    const formatted = await Promise.all(properties.map(async (p) => ({
       id: p._id,
       name: p.name,
       address: p.address,
@@ -38,9 +38,8 @@ router.get("/properties", async (req, res) => {
       units: p.units,
       bedrooms: p.bedrooms,
       bathrooms: p.bathrooms,
-      imageUrl: p.image_url,
-      imageUrls: collectImageUrls(p),
-    }));
+      ...(await formatImages(p)),
+    })));
     res.json(formatted);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -65,8 +64,7 @@ router.get("/properties/:id", async (req, res) => {
       units: property.units,
       bedrooms: property.bedrooms,
       bathrooms: property.bathrooms,
-      imageUrl: property.image_url,
-      imageUrls: collectImageUrls(property),
+      ...(await formatImages(property)),
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
