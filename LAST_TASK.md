@@ -2,7 +2,7 @@
 
 Capilot do not know how to setup paypal button
 
-Updated: 2026-11-27
+Updated: 2026-11-28
 
 Auto-update policy:
 - Update this file at the end of every completed request.
@@ -10,6 +10,10 @@ Auto-update policy:
 - Purpose: give an instant answer to "what was last task we did?" after reopen.
 
 Last task:
+- **COMPLETED LOCALLY / DEPLOYMENT CONFIG PENDING:** Diagnosed the `injaz.info` CORS error on `POST /buildsudan/api/settings/public/login`. The live App Runner host `epdqkqaj3f` is this Awaaab backend; `/buildsudan/api/*` answers `503 {"message":"BuildSudan integration is disabled"}` because the hosted service lacks `BUILDSUDAN_ENABLED=true`, `BUILDSUDAN_MONGODB_URI`, `BUILDSUDAN_DB_NAME` and `BUILDSUDAN_ADMIN_JWT_SECRET`. The disabled/unavailable 503 router sent no CORS headers, so the browser reported CORS instead of the real 503. `lib/buildSudan.js` now applies the same BuildSudan origin allow-list (localhost, injaz.info, `BUILDSUDAN_FRONTEND_URL`) to the unavailable router so preflight passes and the 503 message reaches the client. Login will still fail until the production BuildSudan variables are set on the App Runner service (or the frontend `VITE_API_BASE_URL` is pointed back at the standalone ECS backend); no cloud configuration was changed.
+- **Validation:** `tests/buildSudanIntegration.test.js` extended to assert `Access-Control-Allow-Origin` on the disabled 503, a 204 preflight for `/settings/public/login`, and no allow-origin for a foreign origin. Full suite via explicit `*.test.js` paths: 72 tests, 71 passed, 1 skipped, 0 failed. Live probe confirmed `OPTIONS /buildsudan/api/settings/public/login` from `https://injaz.info` currently returns 503 without CORS headers. Not deployed.
+
+Previous task:
 - **COMPLETED LOCALLY:** Prepared the local BuildSudan startup fix and isolated configuration for the requested `dev` and `main` publication. The integration remains opt-in in production; live database, mail and authentication were not verified. See the workspace task log for final push results.
 - **Validation:** Previously ran four targeted startup/integration tests and verified local web requests against disposable MongoDB. Checked the current diff and fetched remote branches; no deployment was manually performed.
 

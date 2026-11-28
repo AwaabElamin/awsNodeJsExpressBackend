@@ -68,9 +68,18 @@ test('BuildSudan integration without live database or SMTP', async t => {
   assert.equal(configError(config), null);
 
   await serve(await createBuildSudanRouter({}), async base => {
-    const disabled = await fetch(`${base}/buildsudan/api/health`);
+    const disabled = await fetch(`${base}/buildsudan/api/health`, { headers: { origin: 'https://injaz.info' } });
     assert.equal(disabled.status, 503);
+    assert.equal(disabled.headers.get('access-control-allow-origin'), 'https://injaz.info');
     assert.match((await disabled.json()).message, /disabled/);
+    const preflight = await fetch(`${base}/buildsudan/api/settings/public/login`, {
+      method: 'OPTIONS',
+      headers: { origin: 'https://injaz.info', 'access-control-request-method': 'POST' }
+    });
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get('access-control-allow-origin'), 'https://injaz.info');
+    const foreign = await fetch(`${base}/buildsudan/api/health`, { headers: { origin: 'https://evil.test' } });
+    assert.equal(foreign.headers.get('access-control-allow-origin'), null);
     const host = await fetch(`${base}/host`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"ok":true}'
     });
