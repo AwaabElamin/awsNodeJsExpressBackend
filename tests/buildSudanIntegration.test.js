@@ -47,6 +47,7 @@ test('BuildSudan integration without live database or SMTP', async t => {
     'BUILDSUDAN_ADMIN_JWT_SECRET',
     'BUILDSUDAN_SMTP_USER',
     'BUILDSUDAN_SMTP_PASS',
+    'BUILDSUDAN_EMAIL_FROM',
     'BUILDSUDAN_CONTACT_RECEIVER_EMAIL',
     'BUILDSUDAN_FRONTEND_URL',
     'JWT_SECRET'
@@ -115,8 +116,9 @@ test('BuildSudan integration without live database or SMTP', async t => {
   assert.equal(verification.emailVerificationTokenHash, 'hash');
 
   process.env.BUILDSUDAN_ADMIN_JWT_SECRET = config.BUILDSUDAN_ADMIN_JWT_SECRET;
-  process.env.BUILDSUDAN_SMTP_USER = 'sender@example.test';
+  process.env.BUILDSUDAN_SMTP_USER = 'relay-login-not-a-mailbox';
   process.env.BUILDSUDAN_SMTP_PASS = 'test-password';
+  process.env.BUILDSUDAN_EMAIL_FROM = 'sender@example.test';
   process.env.BUILDSUDAN_CONTACT_RECEIVER_EMAIL = 'receiver@example.test';
   process.env.BUILDSUDAN_FRONTEND_URL = ' https://example.test/ , https://second.example.test ';
   process.env.JWT_SECRET = config.JWT_SECRET;
@@ -186,16 +188,20 @@ test('BuildSudan integration without live database or SMTP', async t => {
     assert.equal(unknownBlocked.headers.get('access-control-allow-origin'), null);
     assert.equal((await post('/contact', { name: 'A', email: 'a@example.test', subject: 'Hi', message: 'Hello' })).status, 200);
     assert.equal(sent[0].mail.to, 'receiver@example.test');
-    assert.equal(sent[0].options.auth.user, 'sender@example.test');
+    assert.equal(sent[0].mail.from, '"Build Sudan Contact Form" <sender@example.test>');
+    assert.equal(sent[0].options.auth.user, 'relay-login-not-a-mailbox');
     const { sendVerificationEmail } = await import('../buildSudan/utils/emailVerification.js');
     const { sendAssessmentAdminNotice } = await import('../buildSudan/utils/mailer.js');
     assert.equal(await sendVerificationEmail({ email: 'client@example.test', token: 'test-token' }), true);
+    assert.equal(sent[1].mail.from, '"Build Sudan" <sender@example.test>');
     assert.match(sent[1].mail.text, /https:\/\/example\.test\/\?verify=test-token/);
     assert.doesNotMatch(sent[1].mail.text, /second\.example\.test/);
     assert.equal(await sendAssessmentAdminNotice({
       application: { _id: 'request-id' },
       assessment: { engineerName: 'Engineer', submittedAt: new Date('2026-01-01T00:00:00Z') }
     }), true);
+    assert.equal(sent[2].mail.from, '"Build Sudan Assessments" <sender@example.test>');
+    assert.equal(sent[2].mail.to, 'receiver@example.test');
     assert.match(sent[2].mail.text, /Admin panel: https:\/\/example\.test\//);
     assert.doesNotMatch(sent[2].mail.text, /second\.example\.test/);
 
@@ -214,6 +220,45 @@ test('BuildSudan integration without live database or SMTP', async t => {
       assert.throws(() => jwt.verify(token, config.JWT_SECRET));
       assert.equal((await fetch(adminRoles, { headers: { authorization: `Bearer ${token}` } })).status, 200);
       assert.equal((await fetch(hostUsers, { headers: { authorization: `Bearer ${token}` } })).status, 401);
+
+      const originalSettingFindOne = Setting.findOne;
+      const originalSettingUpsert = Setting.findOneAndUpdate;
+      const originalSettingDelete = Setting.deleteOne;
+      let storedSetting = null;
+      Setting.findOne = () => ({ lean: async () => storedSetting });
+      Setting.findOneAndUpdate = async (filter, update) => {
+        storedSetting = { key: filter.key, value: update.value, updatedBy: update.updatedBy, updatedAt: new Date('2026-01-02T00:00:00Z') };
+        return storedSetting;
+      };
+      Setting.deleteOne = async () => { storedSetting = null; return { deletedCount: 1 }; };
+      try {
+        const receiverUrl = `${api}/admin/settings/contact-receiver-email`;
+        const adminHeaders = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
+        assert.equal((await fetch(receiverUrl)).status, 401);
+        const current = await (await fetch(receiverUrl, { headers: adminHeaders })).json();
+        assert.deepEqual(current.data, { email: 'receiver@example.test', source: 'environment' });
+        const invalid = await fetch(receiverUrl, { method: 'PUT', headers: adminHeaders, body: JSON.stringify({ email: 'nope' }) });
+        assert.equal(invalid.status, 400);
+        const updated = await fetch(receiverUrl, { method: 'PUT', headers: adminHeaders, body: JSON.stringify({ email: ' Admin@Injaz.test ' }) });
+        assert.equal(updated.status, 200);
+        const saved = (await updated.json()).data;
+        assert.equal(saved.email, 'admin@injaz.test');
+        assert.equal(saved.source, 'setting');
+        assert.equal(saved.updatedBy, 'admin');
+        assert.equal((await post('/contact', { name: 'B', email: 'b@example.test', subject: 'Hi', message: 'Hello' })).status, 200);
+        assert.equal(sent.at(-1).mail.to, 'admin@injaz.test');
+        assert.equal(await sendAssessmentAdminNotice({
+          application: { _id: 'request-id' },
+          assessment: { engineerName: 'Engineer', submittedAt: new Date('2026-01-01T00:00:00Z') }
+        }), true);
+        assert.equal(sent.at(-1).mail.to, 'admin@injaz.test');
+        const cleared = await fetch(receiverUrl, { method: 'PUT', headers: adminHeaders, body: JSON.stringify({ email: '' }) });
+        assert.equal((await cleared.json()).data.source, 'environment');
+      } finally {
+        Setting.findOne = originalSettingFindOne;
+        Setting.findOneAndUpdate = originalSettingUpsert;
+        Setting.deleteOne = originalSettingDelete;
+      }
       assert.equal((await fetch(`${api}/settings/public/paypal-donation-url`)).status, 404);
       assert.equal((await fetch(`${api}/applications/donations?username=test`)).status, 404);
       assert.equal((await fetch(`${api}/applications/admin/donations`, {

@@ -1,10 +1,39 @@
 import nodemailer from "nodemailer";
+import { Setting } from "../models/Setting.js";
+
+export const CONTACT_RECEIVER_SETTING_KEY = "contact_receiver_email";
 
 let cachedTransporter = null;
 
 export function getFrontendBaseUrl() {
   return (process.env.BUILDSUDAN_FRONTEND_URL || "")
     .split(",").map(value => value.trim()).find(Boolean)?.replace(/\/+$/, "") || "";
+}
+
+// Relay-style SMTP users (SES Mail Manager) are not mailbox addresses, so the
+// From header needs its own setting; fall back to the SMTP user for Gmail-style setups.
+export function getMailFromAddress() {
+  return process.env.BUILDSUDAN_EMAIL_FROM || process.env.BUILDSUDAN_SMTP_USER;
+}
+
+// Admin-managed setting first, then environment, then the From address.
+export async function resolveContactReceiver() {
+  if (Setting.db.readyState === 1) {
+    try {
+      const setting = await Setting.findOne({ key: CONTACT_RECEIVER_SETTING_KEY }).lean();
+      if (setting?.value) return { email: setting.value, source: "setting", updatedBy: setting.updatedBy, updatedAt: setting.updatedAt };
+    } catch (error) {
+      console.error("Failed to read contact receiver setting", error.message);
+    }
+  }
+  if (process.env.BUILDSUDAN_CONTACT_RECEIVER_EMAIL) {
+    return { email: process.env.BUILDSUDAN_CONTACT_RECEIVER_EMAIL, source: "environment" };
+  }
+  return { email: getMailFromAddress() || "", source: "default" };
+}
+
+export async function getContactReceiverAddress() {
+  return (await resolveContactReceiver()).email;
 }
 
 export function getMailTransporter() {
@@ -51,8 +80,7 @@ export async function sendAssessmentAdminNotice({
   hazardAlert,
 }) {
   const transporter = getMailTransporter();
-  const smtpUser = process.env.BUILDSUDAN_SMTP_USER;
-  const receiver = process.env.BUILDSUDAN_CONTACT_RECEIVER_EMAIL || smtpUser;
+  const receiver = await getContactReceiverAddress();
   if (!transporter || !receiver) return false;
 
   const applicationId = application._id.toString();
@@ -67,7 +95,7 @@ export async function sendAssessmentAdminNotice({
 
   try {
     await transporter.sendMail({
-      from: `"Build Sudan Assessments" <${smtpUser}>`,
+      from: `"Build Sudan Assessments" <${getMailFromAddress()}>`,
       to: receiver,
       subject,
       text: [

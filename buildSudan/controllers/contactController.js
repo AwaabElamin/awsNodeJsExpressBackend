@@ -1,4 +1,4 @@
-import { getMailTransporter } from "../utils/mailer.js";
+import { getContactReceiverAddress, getMailFromAddress, getMailTransporter } from "../utils/mailer.js";
 
 function isValidEmail(value) {
   return /^\S+@\S+\.\S+$/.test(value);
@@ -30,11 +30,16 @@ export async function sendContactMessage(req, res) {
     });
   }
 
-  const receiver = process.env.BUILDSUDAN_CONTACT_RECEIVER_EMAIL || process.env.BUILDSUDAN_SMTP_USER;
+  const receiver = await getContactReceiverAddress();
+  if (!receiver) {
+    return res.status(503).json({
+      message: "No notification email is configured. An admin must set the contact receiver email.",
+    });
+  }
 
   try {
     await transporter.sendMail({
-      from: `"Build Sudan Contact Form" <${process.env.BUILDSUDAN_SMTP_USER}>`,
+      from: `"Build Sudan Contact Form" <${getMailFromAddress()}>`,
       to: receiver,
       replyTo: email,
       subject: `[Contact Us] ${subject}`,

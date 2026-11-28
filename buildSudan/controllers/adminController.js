@@ -1,7 +1,9 @@
 import bcrypt from "bcryptjs";
 import mongoose from "mongoose";
 import { Role } from "../models/Role.js";
+import { Setting } from "../models/Setting.js";
 import { User } from "../models/User.js";
+import { CONTACT_RECEIVER_SETTING_KEY, resolveContactReceiver } from "../utils/mailer.js";
 
 function ensureDatabaseConnected(res) {
   if (Role.db.readyState !== 1 || User.db.readyState !== 1) {
@@ -10,6 +12,45 @@ function ensureDatabaseConnected(res) {
   }
 
   return true;
+}
+
+export async function getContactReceiverEmail(req, res, next) {
+  if (!ensureDatabaseConnected(res)) {
+    return;
+  }
+
+  try {
+    return res.json({ data: await resolveContactReceiver() });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+export async function updateContactReceiverEmail(req, res, next) {
+  if (!ensureDatabaseConnected(res)) {
+    return;
+  }
+
+  const email = String(req.body?.email || "").trim().toLowerCase();
+  if (email && !/^\S+@\S+\.\S+$/.test(email)) {
+    return res.status(400).json({ message: "A valid email is required" });
+  }
+
+  try {
+    if (email) {
+      await Setting.findOneAndUpdate(
+        { key: CONTACT_RECEIVER_SETTING_KEY },
+        { value: email, updatedBy: req.admin?.username || "admin" },
+        { upsert: true, new: true, setDefaultsOnInsert: true },
+      );
+    } else {
+      // Clearing the setting falls back to the environment value.
+      await Setting.deleteOne({ key: CONTACT_RECEIVER_SETTING_KEY });
+    }
+    return res.json({ data: await resolveContactReceiver() });
+  } catch (error) {
+    return next(error);
+  }
 }
 
 function normalizeRoleName(name) {

@@ -4,8 +4,10 @@ import {
   createUser,
   deleteRole,
   deleteUser,
+  getContactReceiverEmail,
   getRoles,
   getUsers,
+  updateContactReceiverEmail,
   updateRole,
   updateUser
 } from "../controllers/adminController.js";
@@ -14,6 +16,9 @@ import { requireAdminAuth } from "../middleware/adminAuth.js";
 const router = Router();
 
 router.use(requireAdminAuth);
+
+router.get("/settings/contact-receiver-email", getContactReceiverEmail);
+router.put("/settings/contact-receiver-email", updateContactReceiverEmail);
 
 router.get("/roles", getRoles);
 router.post("/roles", createRole);

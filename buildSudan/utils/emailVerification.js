@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { getFrontendBaseUrl, getMailTransporter } from "./mailer.js";
+import { getFrontendBaseUrl, getMailFromAddress, getMailTransporter } from "./mailer.js";
 
 export const RESEND_COOLDOWN_MS = 60 * 1000;
 const TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
@@ -19,7 +19,6 @@ export function createVerificationToken() {
 
 export async function sendVerificationEmail({ email, firstName, token }) {
   const transporter = getMailTransporter();
-  const smtpUser = process.env.BUILDSUDAN_SMTP_USER;
   if (!transporter || !email) return false;
 
   const baseUrl = getFrontendBaseUrl();
@@ -27,7 +26,7 @@ export async function sendVerificationEmail({ email, firstName, token }) {
 
   try {
     await transporter.sendMail({
-      from: `"Build Sudan" <${smtpUser}>`,
+      from: `"Build Sudan" <${getMailFromAddress()}>`,
       to: email,
       subject: "Verify your email address",
       text: [

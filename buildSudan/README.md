@@ -37,8 +37,11 @@ The standalone localhost and injaz.info CORS origins remain allowed. Configure
 mail with `BUILDSUDAN_SMTP_USER` and either all of
 `BUILDSUDAN_GOOGLE_CLIENT_ID`, `BUILDSUDAN_GOOGLE_CLIENT_SECRET`,
 `BUILDSUDAN_GOOGLE_REFRESH_TOKEN`, or `BUILDSUDAN_SMTP_PASS`. Optional
-`BUILDSUDAN_SMTP_HOST`, `BUILDSUDAN_SMTP_PORT`, `BUILDSUDAN_SMTP_SECURE`,
-and `BUILDSUDAN_CONTACT_RECEIVER_EMAIL` retain the standalone defaults.
+`BUILDSUDAN_SMTP_HOST`, `BUILDSUDAN_SMTP_PORT` and `BUILDSUDAN_SMTP_SECURE`
+retain the standalone defaults. `BUILDSUDAN_EMAIL_FROM` sets the From address
+(defaults to the SMTP user; set it when the SMTP user is a relay login rather
+than a mailbox), and `BUILDSUDAN_CONTACT_RECEIVER_EMAIL` is the inbox for
+contact form and assessment notices (defaults to the From address).
 Contact delivery and verification email require working SMTP credentials.
 Do not put real credentials in `.env.example`.
 
