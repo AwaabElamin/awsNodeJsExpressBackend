@@ -5,6 +5,7 @@ const Account = require("../models/Account");
 const JournalEntry = require("../models/JournalEntry");
 const Voucher = require("../models/Voucher");
 const PayoutRequest = require("../models/PayoutRequest");
+const Property = require("../models/Property");
 const mongoose = require("mongoose");
 const AccountingService = require("../services/accountingService");
 
@@ -12,6 +13,45 @@ router.get("/accounts", auth, async (req, res) => {
   try {
     const accounts = await Account.find({}).sort({ code: 1 });
     res.json(accounts);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Ledger view derived from vouchers: receipts are income, owner payouts are
+// payouts, every other payment voucher is an expense. Owners see only their own.
+router.get("/transactions", auth, async (req, res) => {
+  try {
+    const { role, userId } = req.userData;
+    let query = {};
+    if (role === "owner") {
+      const owned = await Property.find({
+        $or: [{ owner_id: userId }, { "ownerships.ownerId": userId }],
+      }).select("_id");
+      query = { $or: [{ owner_id: userId }, { property_id: { $in: owned.map((p) => p._id) } }] };
+    }
+    const vouchers = await Voucher.find(query)
+      .populate("property_id", "name")
+      .populate("owner_id", "name")
+      .populate("created_by", "name")
+      .sort({ date: -1, created_at: -1 });
+
+    res.json(vouchers.map((v) => ({
+      id: v._id,
+      voucherSerial: v.serial_number,
+      propertyId: v.property_id?._id,
+      propertyName: v.property_id?.name,
+      userId: v.owner_id?._id,
+      userName: v.owner_id?.name,
+      type: v.type === "receipt" ? "income" : v.category === "owner_payout" ? "payout" : "expense",
+      category: v.category,
+      amount: v.amount,
+      description: v.description,
+      date: v.date ? v.date.toISOString().split("T")[0] : null,
+      addedBy: v.created_by?._id,
+      addedByName: v.created_by?.name,
+      isReversed: Boolean(v.is_reversed),
+    })));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
