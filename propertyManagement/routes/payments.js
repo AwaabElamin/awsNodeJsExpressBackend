@@ -3,13 +3,18 @@ const router = express.Router();
 const mongoose = require("mongoose");
 const multer = require("multer");
 const auth = require("../middleware/auth");
+const { requireDirectKeyEnabled } = require("../middleware/directUploads");
 const Payment = require("../models/Payment");
 const Voucher = require("../models/Voucher");
 const Property = require("../models/Property");
 const Tenant = require("../models/Tenant");
 const User = require("../models/User");
 const AccountingService = require("../services/accountingService");
-const { resolveFileUrl, storeFile } = require("../services/propertyFiles");
+const {
+  resolveFileUrl,
+  storeFile,
+  verifyDirectKey,
+} = require("../services/propertyFiles");
 
 const BOOKKEEPER_ROLES = ["admin", "manager"];
 const PAYMENT_CATEGORIES = { $in: ["rent", "security_deposit"] };
@@ -125,7 +130,7 @@ router.get("/", auth, async (req, res) => {
   }
 });
 
-router.post("/", auth, upload.single("proofFile"), async (req, res) => {
+router.post("/", auth, upload.single("proofFile"), requireDirectKeyEnabled("proofKey"), async (req, res) => {
   const { role, userId } = req.userData;
   const amount = Number(req.body.amount);
   const method = String(req.body.method || "").trim();
@@ -151,9 +156,12 @@ router.post("/", auth, upload.single("proofFile"), async (req, res) => {
 
   let proofUrl = null;
   try {
+    if (req.body.proofKey) {
+      proofUrl = await verifyDirectKey("payments", req.body.proofKey, userId);
+    }
     if (req.file) proofUrl = await storeFile("payments", req.file);
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return res.status(err.status || 500).json({ error: err.message });
   }
 
   const session = await mongoose.startSession();

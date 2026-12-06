@@ -48,6 +48,10 @@ const requestSchema = new mongoose.Schema(
       required: true,
       trim: true,
     },
+    attachmentOwnerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      immutable: true,
+    },
     serviceDetails: {
       location: {
         type: String,
@@ -130,16 +134,19 @@ const requestSchema = new mongoose.Schema(
           fileName: { type: String, trim: true },
           contentType: { type: String, trim: true },
           dataUrl: { type: String },
+          storageKey: { type: String },
         },
         propertySearchCertificate: {
           fileName: { type: String, trim: true },
           contentType: { type: String, trim: true },
           dataUrl: { type: String },
+          storageKey: { type: String },
         },
         accessAuthorization: {
           fileName: { type: String, trim: true },
           contentType: { type: String, trim: true },
           dataUrl: { type: String },
+          storageKey: { type: String },
         },
       },
     },

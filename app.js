@@ -18,7 +18,9 @@ async function createApp(options = {}) {
   app.use(logger('dev'));
   // BuildSudan has its own CORS and 10 MB JSON policy; mount before host parsers.
   const buildSudanRouter = options.buildSudanRouter || await require('./lib/buildSudan')
-    .createBuildSudanRouter(options.buildSudanEnv || process.env);
+    .createBuildSudanRouter(options.buildSudanEnv || process.env, {
+      waitForConnection: options.waitForBuildSudanConnection === true
+    });
   app.use('/buildsudan/api', buildSudanRouter);
   app.use(express.json());
   app.use(express.urlencoded({ extended: false }));
@@ -71,40 +73,71 @@ async function createApp(options = {}) {
   return app;
 }
 
-async function start() {
-  // Connect to databases before requiring route handlers/models
-  try {
-    const usersUri = process.env.MONGODB_URI_USERS || process.env.MONGODB_URI;
+async function initializeDatabases({
+  db = DB,
+  env = process.env,
+  logger = console,
+  seedPropertyAccounts = true,
+  getPropertyAccount = () => require('./propertyManagement/models/Account')
+} = {}) {
+  const usersUri = env.MONGODB_URI_USERS || env.MONGODB_URI;
 
-    console.log('Connecting to default (users) MongoDB...');
-    await DB.connect(usersUri);
-    console.log('Connected to users DB');
+  logger.log('Connecting to default (users) MongoDB...');
+  await db.connect(usersUri);
+  logger.log('Connected to users DB');
 
-    console.log('Creating named connections for resume, carshop and delivery...');
-    await DB.createConnection('resume', usersUri, { dbName: process.env.MONGODB_DB_RESUME || 'resume' });
-    await DB.createConnection('carshop', usersUri, { dbName: process.env.MONGODB_DB_CARSHOP || 'CarShop' });
-    await DB.createConnection('delivery', usersUri, { dbName: process.env.MONGODB_DB_DELIVERY || 'Delivery' });
-    await DB.createConnection('groceries', usersUri, { dbName: process.env.MONGODB_DB_GROCERIES || 'Groceries' });
-    await DB.createConnection('property-management', usersUri, {
-      dbName: process.env.MONGODB_DB_PROPERTY_MANAGEMENT || 'PropertyManagement'
-    });
-    const PropertyAccount = require('./propertyManagement/models/Account');
-    if (await PropertyAccount.countDocuments() === 0) {
-      await PropertyAccount.create([
-        { code: '1010', name: 'Cash', type: 'asset', is_system: true },
-        { code: '1020', name: 'Bank', type: 'asset', is_system: true },
-        { code: '2010', name: 'Owner payable', type: 'liability', is_system: true },
-        { code: '2020', name: 'Security deposits', type: 'liability', is_system: true },
-        { code: '2030', name: 'VAT payable', type: 'liability', is_system: true },
-        { code: '4010', name: 'Commission revenue', type: 'revenue', is_system: true },
-        { code: '4020', name: 'Brokerage revenue', type: 'revenue', is_system: true },
-        { code: '5010', name: 'Maintenance expenses', type: 'expense', is_system: true }
-      ]);
+  logger.log('Creating named connections for resume, carshop and delivery...');
+  await db.createConnection('resume', usersUri, { dbName: env.MONGODB_DB_RESUME || 'resume' });
+  await db.createConnection('carshop', usersUri, { dbName: env.MONGODB_DB_CARSHOP || 'CarShop' });
+  await db.createConnection('delivery', usersUri, { dbName: env.MONGODB_DB_DELIVERY || 'Delivery' });
+  await db.createConnection('groceries', usersUri, { dbName: env.MONGODB_DB_GROCERIES || 'Groceries' });
+  await db.createConnection('property-management', usersUri, {
+    dbName: env.MONGODB_DB_PROPERTY_MANAGEMENT || 'PropertyManagement'
+  });
+  const PropertyAccount = getPropertyAccount();
+  if (seedPropertyAccounts && (await PropertyAccount.countDocuments()) === 0) {
+    await PropertyAccount.create([
+      { code: '1010', name: 'Cash', type: 'asset', is_system: true },
+      { code: '1020', name: 'Bank', type: 'asset', is_system: true },
+      { code: '2010', name: 'Owner payable', type: 'liability', is_system: true },
+      { code: '2020', name: 'Security deposits', type: 'liability', is_system: true },
+      { code: '2030', name: 'VAT payable', type: 'liability', is_system: true },
+      { code: '4010', name: 'Commission revenue', type: 'revenue', is_system: true },
+      { code: '4020', name: 'Brokerage revenue', type: 'revenue', is_system: true },
+      { code: '5010', name: 'Maintenance expenses', type: 'expense', is_system: true }
+    ]);
+  }
+  logger.log('All DB connections are ready');
+}
+
+function createInitializationGate(initialize) {
+  let initialization;
+  return function initializeOnce() {
+    if (!initialization) {
+      initialization = Promise.resolve().then(initialize).catch(error => {
+        initialization = undefined;
+        throw error;
+      });
     }
-    console.log('All DB connections are ready');
+    return initialization;
+  };
+}
+
+function createRuntimeInitializer(options = {}) {
+  return createInitializationGate(() => initializeDatabases(options));
+}
+
+const initializeRuntime = createRuntimeInitializer();
+const initializeRuntimeWithoutSeeding = createRuntimeInitializer({ seedPropertyAccounts: false });
+
+async function start() {
+  try {
+    await initializeRuntime();
   } catch (err) {
-    console.error('Failed to connect to MongoDB', err);
+    // Avoid printing connection errors, which may contain the MongoDB URI.
+    console.error('Failed to connect to MongoDB');
     process.exit(1);
+    return;
   }
 
   const app = await createApp();
@@ -113,6 +146,14 @@ async function start() {
   });
 }
 
-module.exports = { createApp, start };
+module.exports = {
+  createApp,
+  start,
+  initializeDatabases,
+  initializeRuntime,
+  initializeRuntimeWithoutSeeding,
+  createInitializationGate,
+  createRuntimeInitializer
+};
 
 if (require.main === module) start();

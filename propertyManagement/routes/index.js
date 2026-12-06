@@ -18,5 +18,6 @@ router.use("/accounting", require("./accountingRoutes"));
 router.use("/vouchers", require("./vouchers"));
 router.use("/journals", require("./journalRoutes"));
 router.use("/feature-settings", require("./featureSettings"));
+router.use("/uploads", require("./uploads"));
 
 module.exports = router;

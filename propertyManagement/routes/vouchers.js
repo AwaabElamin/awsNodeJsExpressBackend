@@ -3,11 +3,16 @@ const router = express.Router();
 const mongoose = require("mongoose");
 const multer = require("multer");
 const auth = require("../middleware/auth");
+const { requireDirectKeyEnabled } = require("../middleware/directUploads");
 const Voucher = require("../models/Voucher");
 const JournalEntry = require("../models/JournalEntry");
 const Account = require("../models/Account");
 const AccountingService = require("../services/accountingService");
-const { resolveFileUrl, storeFile } = require("../services/propertyFiles");
+const {
+  resolveFileUrl,
+  storeFile,
+  verifyDirectKey,
+} = require("../services/propertyFiles");
 
 const VOUCHER_TYPES = ["receipt", "payment"];
 const BOOKKEEPER_ROLES = ["admin", "manager"];
@@ -81,7 +86,7 @@ router.get("/", auth, async (req, res) => {
   }
 });
 
-router.post("/", auth, requireBookkeeper, upload.single("attachment"), async (req, res) => {
+router.post("/", auth, requireBookkeeper, upload.single("attachment"), requireDirectKeyEnabled("attachmentKey"), async (req, res) => {
   const data = { ...req.body };
   const amount = Number(data.amount);
   if (!VOUCHER_TYPES.includes(data.type)) {
@@ -97,9 +102,13 @@ router.post("/", auth, requireBookkeeper, upload.single("attachment"), async (re
   }
 
   try {
+    if (data.attachmentKey) {
+      data.attachmentUrl = await verifyDirectKey("vouchers", data.attachmentKey, req.userData.userId);
+    }
+    delete data.attachmentKey;
     if (req.file) data.attachmentUrl = await storeFile("vouchers", req.file);
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return res.status(err.status || 500).json({ error: err.message });
   }
 
   const session = await mongoose.startSession();

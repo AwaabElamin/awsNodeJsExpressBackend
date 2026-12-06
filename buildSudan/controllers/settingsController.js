@@ -386,8 +386,22 @@ export async function loginClientUser(req, res, next) {
       .filter(Boolean)
       .join(" ");
 
+    const jwtSecret = process.env.BUILDSUDAN_ADMIN_JWT_SECRET;
+    if (!jwtSecret) {
+      return res.status(500).json({
+        message: "Client authentication is not configured on the server",
+      });
+    }
+    const token = jwt.sign(
+      { sub: user._id.toString(), role: "user" },
+      jwtSecret,
+      { audience: "buildsudan-client", expiresIn: "8h" },
+    );
+
     return res.json({
       message: "Login successful",
+      token,
+      expiresIn: "8h",
       data: {
         _id: user._id,
         username: user.username,
@@ -434,7 +448,11 @@ export async function updateClientProfile(req, res, next) {
       return res.status(400).json({ message: "Username is required" });
     }
 
-    const user = await User.findOne({ username, role: "user" });
+    const user = await User.findOne(
+      req.buildSudanClient
+        ? { _id: req.buildSudanClient.userId, role: "user" }
+        : { username, role: "user" },
+    );
     if (!user) {
       return res.status(404).json({ message: "Client account not found" });
     }
@@ -588,10 +606,15 @@ export async function updateClientProfile(req, res, next) {
     }
 
     const updatedUser = await User.findOneAndUpdate(
-      { username, role: "user" },
+      req.buildSudanClient
+        ? { _id: req.buildSudanClient.userId, role: "user" }
+        : { username, role: "user" },
       updatePayload,
       { new: true, runValidators: true },
     );
+    if (!updatedUser) {
+      return res.status(404).json({ message: "Client account not found" });
+    }
 
     if (verification) {
       await sendVerificationEmail({

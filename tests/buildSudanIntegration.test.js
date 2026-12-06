@@ -50,6 +50,12 @@ test('BuildSudan integration without live database or SMTP', async t => {
     'BUILDSUDAN_EMAIL_FROM',
     'BUILDSUDAN_CONTACT_RECEIVER_EMAIL',
     'BUILDSUDAN_FRONTEND_URL',
+    'BUILDSUDAN_CLIENT_UPLOADS_ENABLED',
+    'BUILDSUDAN_UPLOAD_BUCKET',
+    'AWS_ACCESS_KEY_ID',
+    'AWS_SECRET_ACCESS_KEY',
+    'AWS_SESSION_TOKEN',
+    'AWS_EC2_METADATA_DISABLED',
     'JWT_SECRET'
   ];
   const originalEnv = Object.fromEntries(envNames.map(name => [name, process.env[name]]));
@@ -204,6 +210,30 @@ test('BuildSudan integration without live database or SMTP', async t => {
     assert.equal(sent[2].mail.to, 'receiver@example.test');
     assert.match(sent[2].mail.text, /Admin panel: https:\/\/example\.test\//);
     assert.doesNotMatch(sent[2].mail.text, /second\.example\.test/);
+    const { compactApplication } = await import('../buildSudan/controllers/applicationController.js');
+    const compact = compactApplication({
+      toObject: () => ({
+        serviceDetails: {
+          attachments: {
+            identityDocument: {
+              fileName: 'id.pdf',
+              contentType: 'application/pdf',
+              dataUrl: 'data:application/pdf;base64,INLINE-PAYLOAD',
+            },
+          },
+        },
+        engineerAssessment: {
+          engineerName: 'Engineer',
+          visualDocumentation: {
+            photo: { dataUrl: 'data:image/png;base64,INLINE-PHOTO' },
+          },
+        },
+      }),
+    });
+    assert.equal(compact.serviceDetails.attachments.identityDocument.dataUrl, undefined);
+    assert.equal(compact.engineerAssessment.visualDocumentation.photo.dataUrl, undefined);
+    assert.equal(compact.serviceDetails.attachments.identityDocument.fileName, 'id.pdf');
+    assert.equal(compact.engineerAssessment.engineerName, 'Engineer');
 
     const originalReady = Object.getOwnPropertyDescriptor(connection, 'readyState');
     const originalFindOne = User.findOne;
@@ -270,11 +300,172 @@ test('BuildSudan integration without live database or SMTP', async t => {
       User.findOne = async () => ({ _id: '456', username: 'engineer', role: 'engineer', passwordHash: await bcrypt.hash('password', 4) });
       const engineer = await post('/settings/public/engineer/login', { username: 'engineer', password: 'password' });
       assert.equal(engineer.status, 200);
-      assert.equal(jwt.verify((await engineer.json()).token, config.BUILDSUDAN_ADMIN_JWT_SECRET).role, 'engineer');
+      const engineerSession = await engineer.json();
+      assert.equal(jwt.verify(engineerSession.token, config.BUILDSUDAN_ADMIN_JWT_SECRET).role, 'engineer');
+      const oldFindEngineer = User.findById;
+      const oldUpdateAssessment = Application.findOneAndUpdate;
+      const oldFindSetting = Setting.findOne;
+      const assessment = {
+        digitalSignature: 'signed',
+        visualDocumentation: { photo: { dataUrl: 'data:image/jpeg;base64,' + 'a'.repeat(7 * 1024 * 1024) } }
+      };
+      let savedAssessment;
+      try {
+        User.findById = () => ({ select: async () => ({ _id: '456', username: 'engineer', role: 'engineer' }) });
+        Setting.findOne = () => ({ lean: async () => null });
+        Application.findOneAndUpdate = async (filter, update) => {
+          assert.equal(filter.assignedEngineerIds, '456');
+          const field = update.$set.engineerAssessment ? 'engineerAssessment' : 'engineerHazardAlert';
+          savedAssessment = update.$set[field];
+          return { _id: 'request-id', [field]: savedAssessment };
+        };
+        const headers = { authorization: `Bearer ${engineerSession.token}` };
+        const compact = await post('/requests/engineer/request-id/assessment?response=summary', { assessment }, headers);
+        assert.equal(compact.status, 200);
+        const compactText = await compact.text();
+        assert.ok(Buffer.byteLength(compactText) < 1024);
+        assert.equal(savedAssessment.visualDocumentation.photo.dataUrl, assessment.visualDocumentation.photo.dataUrl);
+        assert.deepEqual(Object.keys(JSON.parse(compactText).data).sort(), [
+          'engineerName', 'engineerRegistrationNumber', 'submittedAt'
+        ]);
+        const hazardAssessment = { ...assessment, safety: { explosiveHazard: 'Suspected Hazard Detected' } };
+        const hazard = await post('/requests/engineer/request-id/assessment?response=summary', {
+          assessment: hazardAssessment, hazardAlert: true
+        }, headers);
+        assert.equal(hazard.status, 200);
+        assert.equal((await hazard.json()).data.visualDocumentation, undefined);
+        assert.deepEqual(savedAssessment.visualDocumentation, hazardAssessment.visualDocumentation);
+        const legacy = await post('/requests/engineer/request-id/assessment', { assessment }, headers);
+        assert.equal(legacy.status, 200);
+        const legacyText = await legacy.text();
+        assert.ok(Buffer.byteLength(legacyText) > 6 * 1024 * 1024);
+        assert.equal(JSON.parse(legacyText).data.visualDocumentation.photo.dataUrl, assessment.visualDocumentation.photo.dataUrl);
+      } finally {
+        User.findById = oldFindEngineer;
+        Application.findOneAndUpdate = oldUpdateAssessment;
+        Setting.findOne = oldFindSetting;
+      }
       User.findOne = async () => ({ _id: '789', username: 'client', role: 'user', emailVerified: false, passwordHash: await bcrypt.hash('password', 4) });
       const client = await post('/settings/public/login', { username: 'client', password: 'password' });
       assert.equal(client.status, 403);
       assert.equal((await client.json()).code, 'EMAIL_NOT_VERIFIED');
+
+      const originalFindById = User.findById;
+      const originalApplicationFind = Application.find;
+      const clientId = new mongoose.Types.ObjectId().toString();
+      let activeClient = { _id: clientId, username: 'client', role: 'user', emailVerified: true };
+      let foundFilter;
+      let createdRequest;
+      let lookedUpUser;
+      try {
+        User.findOne = async () => ({ ...activeClient, passwordHash: await bcrypt.hash('password', 4) });
+        User.findById = id => {
+          lookedUpUser = id;
+          return { select: async () => activeClient };
+        };
+        Application.find = filter => {
+          foundFilter = filter;
+          return { sort: () => ({ limit: async () => [] }) };
+        };
+        Application.create = async data => {
+          createdRequest = data;
+          return data;
+        };
+
+        const clientLogin = await post('/settings/public/login', { username: 'client', password: 'password' });
+        assert.equal(clientLogin.status, 200);
+        const clientSession = await clientLogin.json();
+        assert.equal(clientSession.data.username, 'client');
+        const claims = jwt.verify(clientSession.token, config.BUILDSUDAN_ADMIN_JWT_SECRET, { audience: 'buildsudan-client' });
+        assert.equal(claims.sub, clientId);
+        assert.equal(claims.role, 'user');
+        const clientHeaders = { authorization: `Bearer ${clientSession.token}` };
+        assert.equal((await fetch(adminRoles, { headers: clientHeaders })).status, 403);
+
+        assert.equal((await fetch(`${api}/requests/client`)).status, 401);
+        assert.equal((await fetch(`${api}/requests/client`, { headers: { authorization: 'Bearer invalid' } })).status, 401);
+        assert.equal((await fetch(`${api}/requests/client`, { headers: { authorization: `Bearer ${token}` } })).status, 401);
+        const expiredToken = jwt.sign({ sub: clientId, role: 'user' }, config.BUILDSUDAN_ADMIN_JWT_SECRET, { audience: 'buildsudan-client', expiresIn: -1 });
+        assert.equal((await fetch(`${api}/requests/client`, { headers: { authorization: `Bearer ${expiredToken}` } })).status, 401);
+        assert.equal((await fetch(`${api}/requests/client?username=someone-else`, { headers: clientHeaders })).status, 200);
+        assert.equal(lookedUpUser, clientId);
+        assert.deepEqual(foundFilter, { username: 'client' });
+        const created = await post('/requests/client', { username: 'someone-else', status: 'approved' }, clientHeaders);
+        assert.equal(created.status, 201);
+        assert.equal(createdRequest.username, 'client');
+        assert.equal(createdRequest.status, 'new');
+
+        const uploadPath = '/requests/client/attachment-uploads';
+        const uploadBody = { contentType: 'application/pdf', size: 2 * 1024 * 1024 };
+        assert.equal((await post(uploadPath, uploadBody)).status, 401);
+        delete process.env.BUILDSUDAN_CLIENT_UPLOADS_ENABLED;
+        assert.equal((await post(uploadPath, uploadBody, clientHeaders)).status, 503);
+        process.env.BUILDSUDAN_CLIENT_UPLOADS_ENABLED = 'true';
+        process.env.BUILDSUDAN_UPLOAD_BUCKET = 'test-private-bucket';
+        process.env.AWS_ACCESS_KEY_ID = 'FAKEACCESSKEY';
+        process.env.AWS_SECRET_ACCESS_KEY = 'fake-secret-for-local-test-only';
+        delete process.env.AWS_SESSION_TOKEN;
+        process.env.AWS_EC2_METADATA_DISABLED = 'true';
+        for (const invalidBody of [
+          { contentType: 'image/svg+xml', size: 10 },
+          { contentType: 'application/pdf', size: 0 },
+          { contentType: 'application/pdf', size: 2 * 1024 * 1024 + 1 },
+          { contentType: 'image/png', size: 1.5 },
+          { contentType: 'image/png', size: '10' },
+        ]) {
+          assert.equal((await post(uploadPath, invalidBody, clientHeaders)).status, 400);
+        }
+        const uploadResponse = await post(uploadPath, uploadBody, clientHeaders);
+        assert.equal(uploadResponse.status, 201);
+        assert.equal(uploadResponse.headers.get('cache-control'), 'no-store');
+        const uploadData = (await uploadResponse.json()).data;
+        assert.match(uploadData.key, new RegExp(`^buildsudan/staging/${clientId}/[0-9a-f-]{36}$`));
+        assert.equal(uploadData.expiresIn, 300);
+        const fields = uploadData.upload.fields;
+        assert.equal(fields.key, uploadData.key);
+        const policy = JSON.parse(Buffer.from(fields.Policy, 'base64').toString('utf8'));
+        assert.ok(policy.conditions.some(condition => Array.isArray(condition) &&
+          condition[0] === 'content-length-range' && condition[1] === uploadBody.size && condition[2] === uploadBody.size));
+        for (const [name, value] of [
+          ['bucket', 'test-private-bucket'],
+          ['key', uploadData.key],
+          ['Content-Type', 'application/pdf'],
+          ['Content-Disposition', 'attachment'],
+          ['x-amz-server-side-encryption', 'AES256'],
+        ]) {
+          assert.ok(policy.conditions.some(condition => !Array.isArray(condition) && condition[name] === value));
+        }
+        const smallestUpload = await post(uploadPath, { contentType: 'image/png', size: 1 }, clientHeaders);
+        assert.equal(smallestUpload.status, 201);
+        const smallestData = (await smallestUpload.json()).data;
+        assert.notEqual(smallestData.key, uploadData.key);
+        const smallestPolicy = JSON.parse(Buffer.from(smallestData.upload.fields.Policy, 'base64').toString('utf8'));
+        assert.ok(smallestPolicy.conditions.some(condition => Array.isArray(condition) &&
+          condition[0] === 'content-length-range' && condition[1] === 1 && condition[2] === 1));
+        delete process.env.BUILDSUDAN_UPLOAD_BUCKET;
+        assert.equal((await post(uploadPath, uploadBody, clientHeaders)).status, 500);
+        let throttled = false;
+        for (let i = 0; i < 31; i++) {
+          const response = await post(uploadPath, { contentType: 'image/png', size: 0 }, clientHeaders);
+          if (response.status === 429) {
+            throttled = true;
+            break;
+          }
+          assert.equal(response.status, 400);
+        }
+        assert.equal(throttled, true);
+
+        activeClient = { ...activeClient, emailVerified: false };
+        assert.equal((await fetch(`${api}/requests/client`, { headers: clientHeaders })).status, 403);
+        activeClient = { ...activeClient, role: 'admin', emailVerified: true };
+        assert.equal((await fetch(`${api}/requests/client`, { headers: clientHeaders })).status, 403);
+        activeClient = null;
+        assert.equal((await fetch(`${api}/requests/client`, { headers: clientHeaders })).status, 403);
+      } finally {
+        User.findById = originalFindById;
+        Application.find = originalApplicationFind;
+      }
+
       Application.create = async () => { throw new mongoose.Error.ValidationError(); };
       assert.equal((await post('/requests', {})).status, 400);
     } finally {
@@ -336,4 +527,25 @@ test('failed initial BuildSudan connection retries without overlap', async t => 
   pending[1].resolve();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(scheduled.length, 1);
+});
+
+test('awaited BuildSudan initialization waits and sanitizes connection failures', async t => {
+  const { connection } = await import('../buildSudan/connection.js');
+  const originalOpen = connection.openUri;
+  t.after(() => { connection.openUri = originalOpen; });
+  let settle;
+  connection.openUri = () => new Promise((resolve, reject) => { settle = { resolve, reject }; });
+
+  let finished = false;
+  const first = createBuildSudanRouter(config, { waitForConnection: true })
+    .finally(() => { finished = true; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(finished, false);
+  settle.reject(new Error('private database connection details'));
+  await assert.rejects(first, { message: 'BuildSudan setup failed' });
+
+  const second = createBuildSudanRouter(config, { waitForConnection: true });
+  await new Promise(resolve => setImmediate(resolve));
+  settle.resolve();
+  assert.equal(typeof await second, 'function');
 });

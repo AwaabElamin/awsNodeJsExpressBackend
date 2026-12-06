@@ -24,6 +24,69 @@ npm start
 
 The container exposes port `3000` and provides `GET /health` for ECS health checks.
 
+## BuildSudan staged client authentication
+
+Successful `POST /buildsudan/api/settings/public/login` responses include an
+eight-hour client `token` in addition to the existing `data` object.
+`GET /buildsudan/api/requests/client` and `POST /buildsudan/api/requests/client`
+require that token as `Authorization: Bearer <token>` and use the authenticated
+account's username, ignoring any username supplied by the caller. The same
+routes are available under `/buildsudan/api/applications/client`.
+`PUT /buildsudan/api/settings/client/profile` also requires the client token
+and updates only that account.
+
+This is an additive migration step: existing clients still use the legacy
+unauthenticated request and profile routes, which remain accessible for
+compatibility and must not be treated as private. Set
+`BUILDSUDAN_ALLOW_LEGACY_CLIENT_ACCESS=false` only after all clients have
+migrated; this disables those legacy routes and returns HTTP 410. No client has
+been deployed with the new routes.
+Historical attachments and engineer photos remain embedded in records, and
+uploads and large list responses are not yet compatible with Lambda's
+synchronous payload limits.
+
+Engineer assessment submissions may append `?response=summary` to return only
+submission time, engineer name and registration number in `data`, rather than
+echoing all photos. Submissions without the parameter retain the original
+response. This reduces the response size only; it does not reduce the request
+payload or existing list responses.
+Client, admin and engineer list endpoints may append `?response=compact` (or
+`?response=summary`) to remove embedded `dataUrl` values from historical
+attachments and assessment photos while preserving filenames, content types,
+storage keys and assessment metadata. Existing list responses remain unchanged
+without the parameter for compatibility.
+
+An experimental, disabled-by-default
+`POST /buildsudan/api/requests/client/attachment-uploads` endpoint issues a
+five-minute S3 POST policy for an authenticated client. It accepts a JSON
+`contentType` (JPEG, PNG, WebP or PDF) and numeric byte `size` (1 to 2 MiB).
+The returned `data` contains the staging `key`, `expiresIn` and `upload` with a
+URL and form fields. S3 enforces the declared exact size, content type,
+attachment disposition and AES256 encryption through the signed policy.
+Content type is supplied by the client and is not file-content validation.
+Policy issuance is limited per account per server process, not globally.
+
+Authenticated client request creation can submit the three supported document
+fields as `{ fileName, contentType, size, stagedKey }`. The backend checks that
+the staged object belongs to the client, validates its metadata and copies it
+to `buildsudan/documents/<client-id>/` before saving the request. Partial copies
+are cleaned up on promotion failure; if the database save fails, copied objects
+are retained because the write outcome may be uncertain. Reconcile such
+orphans before enabling. `GET /requests/{client|admin|engineer}/
+:id/attachments/:name` issues a short-lived download URL only to the client
+owner, an admin, or an assigned engineer respectively. Existing inline
+documents continue to work through the legacy routes.
+
+Do not enable `BUILDSUDAN_CLIENT_UPLOADS_ENABLED` yet: real S3, browser and
+device flows have not been verified, staging cleanup is not configured, and
+legacy clients still use the old routes. Before enabling, configure
+`BUILDSUDAN_UPLOAD_BUCKET` as a private bucket with browser POST CORS,
+least-privilege access to `buildsudan/staging/*` and
+`buildsudan/documents/*`, and lifecycle expiry for abandoned staging objects.
+Retain durable documents and arrange cleanup for orphaned durable objects.
+A presigned policy can be reused until it expires. No bucket, CORS, IAM or
+lifecycle configuration is created by this code.
+
 ## AutoHub vehicle location
 
 Creating or editing a vehicle requires `country` and `state` (state, region, or
@@ -212,6 +275,9 @@ When the plan can go forward, Admin calls `POST /admin/client-projects/:id/plan/
 - Owners, tenants, managers, and contractors can continue signing in with property accounts created by an Awaab Admin. Property-only sessions are stored separately from the Awaaab Client session. Property photos, contract files, voucher attachments and payment proofs are stored in S3 (`PROPERTY_S3_BUCKET`, defaulting to `AUTOHUB_S3_BUCKET`) under the `property-management/` prefix; the API stores keys and returns one-hour presigned GET URLs as `imageUrls`/`fileUrl`/`attachmentUrl`/`proofUrl`, plus the raw `imageKeys` that clients must send back in `imageUrls` when editing. The instance role needs `s3:GetObject`/`s3:PutObject` on `property-management/*`. Legacy `/uploads/...` paths pointed at the ephemeral instance disk and are no longer served.
 - Accounting: `GET/POST /property-management/api/vouchers` (multipart `attachment`) and `POST /vouchers/:id/reverse` book double-entry journal entries through `propertyManagement/services/accountingService.js`; reversals create a `REV-<serial>` voucher with mirrored entries and adjust account balances. `POST /payments` (multipart `proofFile`) lets tenants submit a `pending` payment and admins/managers record a `paid` one (booked immediately as a rent receipt voucher for the property's owner); `PATCH /payments/:id/approve` books a pending one. `GET /payments` merges payment records with unlinked rent/deposit vouchers. `GET /accounting/transactions` is a voucher-derived ledger (receipt → income, owner payout → payout, other payment → expense), scoped to the owner's properties for owner accounts. Mutations require the admin or manager role; writes run in MongoDB transactions, so the database must be a replica set (Atlas is).
 - Properties carry a photo gallery (`image_urls`, up to 10 JPEG/PNG/WebP files of 5 MB each). `POST`/`PATCH /property-management/api/properties` accept `images` (multiple files; the legacy single `image` field still works) plus `imageUrls` (JSON array of retained photo URLs in display order). The first photo is the cover and is mirrored into `image_url` for older clients; a `PATCH` that sends neither `images` nor `imageUrls` leaves the gallery untouched. Owner and public property endpoints return `imageUrls`, falling back to the legacy single `image_url`.
+- Direct uploads are **not ready for release**. Backend runtime `PROPERTY_DIRECT_UPLOADS_ENABLED` defaults off; only the exact value `true` enables the authenticated presign route and the new contract `fileKey`, payment `proofKey` and voucher `attachmentKey` inputs. When disabled, those requests return 503. Legacy multipart and gallery `imageUrls` remain supported. The React frontend separately defaults to multipart; `VITE_PROPERTY_DIRECT_UPLOADS=true` is a build-time opt-in and requires the backend flag as well.
+  - Presigned keys are bound to the uploader: `property-management/<folder>/<userId>/<uuid>.<ext>`. When a client submits `fileKey`/`proofKey`/`attachmentKey`, or a new key in the gallery `imageUrls`, the backend requires that shape for the matching folder, rejects keys issued to another account (403), and issues `s3:HeadObject` to confirm the object exists (400 otherwise; a 403 from S3 is treated the same because HEAD on a missing key returns 403 when the role lacks `s3:ListBucket`) with the content type, 1-byte-to-limit size and AES256 encryption the policy enforced (400 otherwise). Gallery edits may only retain stored keys already on that property record; any other stored key is rejected (400), and direct gallery keys return 503 while the flag is off. The instance role therefore also needs `s3:GetObject` (HeadObject) on `property-management/*`, which the existing grant covers.
+  - Remaining release blockers: legacy `fileUrl`/external http(s) gallery values are still accepted as plain links; multipart still faces Lambda payload limits. The private AutoHub bucket CORS now allows POST/PUT/GET/HEAD from the production and local web origins and passed a real HTTP 204 presigned-POST/HEAD/delete smoke test.
 - Existing property records are not copied automatically. To migrate, set `SOURCE_MONGODB_URI` (including the source database name) and `MONGODB_URI_USERS`, then run `npm run migrate:property` for a dry run and `node scripts/migratePropertyManagement.js --apply` to copy (npm can swallow `--apply` in PowerShell). It never overwrites existing documents, skips the old property-admin users (replaced by the Awaab Admin), and is safe to re-run. Copy the source app's `uploads/` files into this backend's `uploads/` folder so property images keep working.
 - The WhatsApp send endpoint (`POST /property-management/api/whatsapp/send`) is Awaab-Admin-only and only accepts Meta Graph `https://graph.facebook.com/vX/<id>/messages` URLs.
 

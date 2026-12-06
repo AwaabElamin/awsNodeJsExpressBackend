@@ -95,17 +95,49 @@ test("vouchers, payments and transactions endpoints book double-entry records an
     startTransaction() {}, async commitTransaction() { sessions.committed++; }, async abortTransaction() { sessions.aborted++; }, endSession() {},
   });
   const originalSend = files.deps.send; const originalSign = files.deps.sign; const originalBucket = process.env.AUTOHUB_S3_BUCKET;
+  const originalFlag = process.env.PROPERTY_DIRECT_UPLOADS_ENABLED;
+  delete process.env.PROPERTY_DIRECT_UPLOADS_ENABLED;
   process.env.AUTOHUB_S3_BUCKET = "test-bucket";
   const puts = [];
-  files.deps.send = async (command) => { puts.push(command.input); return {}; };
+  const heads = [];
+  files.deps.send = async (command) => {
+    if (command.constructor.name === "HeadObjectCommand") {
+      heads.push(command.input.Key);
+      return {
+        ContentType: command.input.Key.endsWith(".pdf") ? "application/pdf" : "image/jpeg",
+        ContentLength: 1024,
+        ServerSideEncryption: "AES256",
+      };
+    }
+    puts.push(command.input);
+    return {};
+  };
   files.deps.sign = async (command) => `https://signed.example.invalid/${command.input.Key}`;
   t.after(() => {
     mongoose.startSession = originalSession; files.deps.send = originalSend; files.deps.sign = originalSign;
     if (originalBucket === undefined) delete process.env.AUTOHUB_S3_BUCKET; else process.env.AUTOHUB_S3_BUCKET = originalBucket;
+    if (originalFlag === undefined) delete process.env.PROPERTY_DIRECT_UPLOADS_ENABLED; else process.env.PROPERTY_DIRECT_UPLOADS_ENABLED = originalFlag;
   });
 
   await serve(async (base) => {
     const json = (method, path, body) => fetch(base + path, { method, headers: { "content-type": "application/json" }, body: body && JSON.stringify(body) });
+
+    const disabledVoucher = await json("POST", "/vouchers", { attachmentKey: "" });
+    assert.equal(disabledVoucher.status, 503);
+    assert.match((await disabledVoucher.json()).message, /disabled/i);
+    const disabledVoucherForm = new FormData();
+    disabledVoucherForm.append("attachmentKey", "property-management/vouchers/direct.pdf");
+    assert.equal((await fetch(`${base}/vouchers`, { method: "POST", body: disabledVoucherForm })).status, 503);
+    assert.equal((await json("POST", "/payments", { proofKey: "" })).status, 503);
+    const disabledProof = new FormData();
+    disabledProof.append("proofKey", "property-management/payments/direct.jpg");
+    disabledProof.append("proofFile", new Blob(["img"], { type: "image/jpeg" }), "proof.jpg");
+    const disabledPayment = await fetch(`${base}/payments`, { method: "POST", body: disabledProof });
+    assert.equal(disabledPayment.status, 503);
+    assert.match((await disabledPayment.json()).message, /disabled/i);
+    assert.equal(db.vouchers.length, 0);
+    assert.equal(db.payments.length, 0);
+    assert.equal(puts.length, 0);
 
     // --- voucher: rent receipt with commission + VAT, attachment to S3 ------
     const form = new FormData();
@@ -220,6 +252,50 @@ test("vouchers, payments and transactions endpoints book double-entry records an
     identity = { userId: "owner-1", role: "owner" };
     const ownerLedger = await (await fetch(`${base}/accounting/transactions`)).json();
     assert.ok(ownerLedger.length >= 1 && ownerLedger.every((row) => String(row.userId) === "owner-1"));
+
+    // Direct-upload keys are accepted only when bound to the caller and present in S3.
+    process.env.PROPERTY_DIRECT_UPLOADS_ENABLED = "true";
+    identity = { userId: "admin-1", role: "admin" };
+    const voucherKey = "property-management/vouchers/admin-1/0f7d5c9e-6f2b-4a7e-9c1d-2b3a4c5d6e7f.pdf";
+    const voucherForm = (attachmentKey) => {
+      const form = new FormData();
+      form.append("type", "receipt"); form.append("category", "rent"); form.append("amount", "20");
+      form.append("method", "cash"); form.append("propertyId", "prop-1");
+      form.append("tenantId", "tenant-1"); form.append("ownerId", "owner-1");
+      form.append("attachmentKey", attachmentKey);
+      return form;
+    };
+    const voucherCount = db.vouchers.length;
+    const foreignVoucher = await fetch(`${base}/vouchers`, {
+      method: "POST",
+      body: voucherForm("property-management/vouchers/owner-1/0f7d5c9e-6f2b-4a7e-9c1d-2b3a4c5d6e7f.pdf"),
+    });
+    assert.equal(foreignVoucher.status, 403);
+    assert.equal((await fetch(`${base}/vouchers`, { method: "POST", body: voucherForm("property-management/vouchers/direct.pdf") })).status, 400);
+    assert.equal(db.vouchers.length, voucherCount);
+    assert.equal(heads.length, 0);
+    assert.equal((await fetch(`${base}/vouchers`, { method: "POST", body: voucherForm(voucherKey) })).status, 201);
+    assert.equal(db.vouchers.at(-1).attachment_url, voucherKey);
+    assert.deepEqual(heads, [voucherKey]);
+
+    identity = { userId: "user-tenant", role: "tenant" };
+    const proofKey = "property-management/payments/user-tenant/1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.jpg";
+    const proofForm = (key) => {
+      const form = new FormData();
+      form.append("amount", "25"); form.append("method", "bank_transfer");
+      form.append("proofKey", key);
+      return form;
+    };
+    const paymentCount = db.payments.length;
+    const foreignProof = await fetch(`${base}/payments`, {
+      method: "POST",
+      body: proofForm("property-management/payments/admin-1/1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.jpg"),
+    });
+    assert.equal(foreignProof.status, 403);
+    assert.equal(db.payments.length, paymentCount);
+    assert.equal((await fetch(`${base}/payments`, { method: "POST", body: proofForm(proofKey) })).status, 201);
+    assert.equal(db.payments.at(-1).proof_url, proofKey);
+    assert.deepEqual(heads, [voucherKey, proofKey]);
 
     assert.equal(sessions.aborted, 3, "reversal twice + approve twice -> 3 aborted (409/404/409)");
     assert.ok(sessions.committed >= 5);

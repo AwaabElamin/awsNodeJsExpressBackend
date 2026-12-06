@@ -11,6 +11,7 @@ const {
   formatImages,
   parseRetainedUrls,
   mergeImageUrls,
+  verifyRetainedImages,
 } = require("../services/propertyImages");
 const { storeFile } = require("../services/propertyFiles");
 
@@ -31,6 +32,13 @@ const uploadImages = upload.fields([
   { name: "image", maxCount: 1 },
   { name: "images", maxCount: MAX_PROPERTY_IMAGES },
 ]);
+const ownsProperty = (property, userData) =>
+  ["admin", "manager"].includes(userData.role) ||
+  (userData.role === "owner" &&
+    (String(property?.owner_id?._id || property?.owner_id || "") === String(userData.userId) ||
+      (property?.ownerships || []).some(
+        (ownership) => String(ownership.ownerId) === String(userData.userId),
+      )));
 const uploadedFiles = (req) => [
   ...((req.files && req.files.image) || []),
   ...((req.files && req.files.images) || []),
@@ -102,7 +110,10 @@ router.post("/", auth, uploadImages, async (req, res) => {
   try {
     const retained = parseRetainedUrls(req.body.imageUrls) || [];
     if (req.body.imageUrl) retained.unshift(req.body.imageUrl);
-    const imageUrls = mergeImageUrls(retained, await storeUploads(req));
+    // New records have no stored photos yet, so any stored key must be a
+    // direct-upload key bound to this user.
+    const verified = await verifyRetainedImages(retained, [], req.userData.userId);
+    const imageUrls = mergeImageUrls(verified, await storeUploads(req));
 
     await Property.create({
       name,
@@ -122,7 +133,7 @@ router.post("/", auth, uploadImages, async (req, res) => {
     });
     res.status(201).json({ message: "Created" });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(err.status || 500).json({ error: err.message });
   }
 });
 
@@ -130,6 +141,17 @@ router.patch("/:id", auth, uploadImages, async (req, res) => {
   try {
     const { id } = req.params;
     const body = req.body;
+    const property = await Property.findById(id);
+    if (!property) {
+      return res.status(404).json({ error: "Property not found" });
+    }
+    if (!ownsProperty(property, req.userData)) {
+      return res.status(403).json({ error: "You do not have access to this property" });
+    }
+    if (req.userData.role === "owner") {
+      delete body.ownerId;
+      delete body.ownerships;
+    }
     if (body.ownerships) body.ownerships = JSON.parse(body.ownerships);
 
     // Gallery: the client sends the retained keys/URLs (in order) plus new files.
@@ -138,10 +160,12 @@ router.patch("/:id", auth, uploadImages, async (req, res) => {
     const files = uploadedFiles(req);
     delete body.imageUrls;
     if (retained !== null || files.length > 0 || body.imageUrl) {
-      const existing = retained !== null
-        ? retained
-        : collectImageUrls((await Property.findById(id)) || {});
-      if (body.imageUrl && retained === null) existing.unshift(body.imageUrl);
+      const current = collectImageUrls(property);
+      const requested = retained !== null ? [...retained] : [...current];
+      if (body.imageUrl && retained === null) requested.unshift(body.imageUrl);
+      // Retained keys must already belong to this record; new keys must be
+      // direct uploads bound to the caller.
+      const existing = await verifyRetainedImages(requested, current, req.userData.userId);
       const imageUrls = mergeImageUrls(existing, await storeUploads(req));
       body.image_urls = imageUrls;
       body.image_url = imageUrls[0] || "";
@@ -161,12 +185,19 @@ router.patch("/:id", auth, uploadImages, async (req, res) => {
     await Property.findByIdAndUpdate(id, { $set: body });
     res.json({ message: "Updated" });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(err.status || 500).json({ error: err.message });
   }
 });
 
 router.delete("/:id", auth, async (req, res) => {
   try {
+    const property = await Property.findById(req.params.id);
+    if (!property) {
+      return res.status(404).json({ error: "Property not found" });
+    }
+    if (!ownsProperty(property, req.userData)) {
+      return res.status(403).json({ error: "You do not have access to this property" });
+    }
     await Property.findByIdAndDelete(req.params.id);
     res.json({ message: "Deleted" });
   } catch (err) {

@@ -1,6 +1,43 @@
-const { isHttpUrl, isStoredKey, resolveFileUrl } = require("./propertyFiles");
+const {
+  isDirectKey,
+  isHttpUrl,
+  isStoredKey,
+  resolveFileUrl,
+  verifyDirectKey,
+} = require("./propertyFiles");
+const { isDirectUploadsEnabled } = require("../middleware/directUploads");
 
 const MAX_PROPERTY_IMAGES = 10;
+
+const httpError = (status, message) => Object.assign(new Error(message), { status });
+
+// Binds the client-sent gallery list to the caller: values already stored on
+// the record (or external URLs) pass through; anything else must be a
+// direct-upload key issued to this user that exists in S3.
+const verifyRetainedImages = async (retained, existing, userId) => {
+  const known = new Set((existing || []).map((value) => String(value).trim()));
+  const verified = [];
+  for (const raw of retained || []) {
+    if (typeof raw !== "string") continue;
+    const value = raw.trim();
+    if (!value) continue;
+    if (known.has(value)) {
+      verified.push(value);
+      continue;
+    }
+    if (isHttpUrl(value) && !isDirectUploadsEnabled()) {
+      verified.push(value);
+      continue;
+    }
+    if (isHttpUrl(value)) {
+      throw httpError(400, "External property image URLs are not allowed in direct-upload mode");
+    }
+    if (!isDirectKey(value, "properties")) throw httpError(400, "Invalid property image key");
+    if (!isDirectUploadsEnabled()) throw httpError(503, "Direct property uploads are disabled");
+    verified.push(await verifyDirectKey("properties", value, userId));
+  }
+  return verified;
+};
 
 // Returns the ordered photo list for a property, falling back to the legacy
 // single image_url for documents created before galleries existed.
@@ -65,4 +102,5 @@ module.exports = {
   formatImages,
   parseRetainedUrls,
   mergeImageUrls,
+  verifyRetainedImages,
 };

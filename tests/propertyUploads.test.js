@@ -7,7 +7,7 @@ function mockModule(name, exports) {
   require.cache[filename] = { id: filename, filename, loaded: true, exports };
 }
 
-const store = { created: null, updated: null, existing: null };
+const store = { created: null, updated: null, existing: null, deleted: null };
 const chain = (docs) => ({ populate: () => chain(docs), sort: async () => docs });
 
 mockModule("../propertyManagement/middleware/auth", (req, res, next) => {
@@ -19,7 +19,7 @@ mockModule("../propertyManagement/models/Property", {
   find: () => chain(store.existing ? [store.existing] : []),
   findById: async () => store.existing,
   findByIdAndUpdate: async (id, update) => { store.updated = { id, update }; return store.existing; },
-  findByIdAndDelete: async () => null,
+  findByIdAndDelete: async (id) => { store.deleted = id; return store.existing; },
 });
 mockModule("../propertyManagement/models/Tenant", { findOne: async () => null });
 mockModule("../propertyManagement/models/User", { findById: async () => ({ email: "x@example.test" }) });
@@ -40,15 +40,31 @@ test("property uploads go to S3 and responses expose signed URLs plus retainable
   const originalSend = files.deps.send;
   const originalSign = files.deps.sign;
   const originalBucket = process.env.AUTOHUB_S3_BUCKET;
+  const originalFlag = process.env.PROPERTY_DIRECT_UPLOADS_ENABLED;
+  delete process.env.PROPERTY_DIRECT_UPLOADS_ENABLED;
   process.env.AUTOHUB_S3_BUCKET = "test-bucket";
   const puts = [];
-  files.deps.send = async (command) => { puts.push(command.input); return {}; };
+  const heads = [];
+  const missingKeys = new Set();
+  files.deps.send = async (command) => {
+    if (command.constructor.name === "HeadObjectCommand") {
+      heads.push(command.input.Key);
+      if (missingKeys.has(command.input.Key)) {
+        throw Object.assign(new Error("NotFound"), { name: "NotFound", $metadata: { httpStatusCode: 404 } });
+      }
+      return { ContentType: "image/png", ContentLength: 512, ServerSideEncryption: "AES256" };
+    }
+    puts.push(command.input);
+    return {};
+  };
   files.deps.sign = async (command) => `https://signed.example.invalid/${command.input.Key}`;
   t.after(() => {
     files.deps.send = originalSend;
     files.deps.sign = originalSign;
     if (originalBucket === undefined) delete process.env.AUTOHUB_S3_BUCKET;
     else process.env.AUTOHUB_S3_BUCKET = originalBucket;
+    if (originalFlag === undefined) delete process.env.PROPERTY_DIRECT_UPLOADS_ENABLED;
+    else process.env.PROPERTY_DIRECT_UPLOADS_ENABLED = originalFlag;
   });
 
   await serve(async (base) => {
@@ -87,12 +103,12 @@ test("property uploads go to S3 and responses expose signed URLs plus retainable
 
     // Edit: client sends back keys (reordered, one removed) plus one new file.
     const patch = new FormData();
-    patch.append("imageUrls", JSON.stringify(["https://cdn.example.invalid/ext.jpg"]));
+    patch.append("imageUrls", JSON.stringify([puts[0].Key, "https://cdn.example.invalid/ext.jpg"]));
     patch.append("images", new Blob([Buffer.from("webp")], { type: "image/webp" }), "three.webp");
     assert.equal((await fetch(`${base}/p1`, { method: "PATCH", body: patch })).status, 200);
     assert.equal(puts.length, 3);
-    assert.deepEqual(store.updated.update.$set.image_urls, ["https://cdn.example.invalid/ext.jpg", puts[2].Key]);
-    assert.equal(store.updated.update.$set.image_url, "https://cdn.example.invalid/ext.jpg");
+    assert.deepEqual(store.updated.update.$set.image_urls, [puts[0].Key, "https://cdn.example.invalid/ext.jpg", puts[2].Key]);
+    assert.equal(store.updated.update.$set.image_url, puts[0].Key);
 
     // Price-only edit leaves photos untouched.
     const priceOnly = new FormData();
@@ -100,5 +116,60 @@ test("property uploads go to S3 and responses expose signed URLs plus retainable
     assert.equal((await fetch(`${base}/p1`, { method: "PATCH", body: priceOnly })).status, 200);
     assert.equal(store.updated.update.$set.image_urls, undefined);
     assert.equal(puts.length, 3);
+
+    // Gallery keys are bound: stored keys must already be on the record, and any
+    // other key must be a direct upload issued to the caller that exists in S3.
+    const ownKey = "property-management/properties/owner-1/0f7d5c9e-6f2b-4a7e-9c1d-2b3a4c5d6e7f.png";
+    const otherUserKey = "property-management/properties/owner-2/0f7d5c9e-6f2b-4a7e-9c1d-2b3a4c5d6e7f.png";
+    const patchWith = (keys) => {
+      const form = new FormData();
+      form.append("imageUrls", JSON.stringify(keys));
+      return fetch(`${base}/p1`, { method: "PATCH", body: form });
+    };
+    store.updated = null;
+    // A legacy-shaped stored key that is not on this record cannot be attached.
+    assert.equal((await patchWith([puts[0].Key, "property-management/properties/stolen.png"])).status, 400);
+    // Direct keys are refused while the feature is off, before touching S3.
+    assert.equal((await patchWith([puts[0].Key, ownKey])).status, 503);
+    assert.equal(heads.length, 0);
+    process.env.PROPERTY_DIRECT_UPLOADS_ENABLED = "true";
+    assert.equal((await patchWith([puts[0].Key, otherUserKey])).status, 403);
+    assert.equal(heads.length, 0);
+    const missingKey = "property-management/properties/owner-1/1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png";
+    missingKeys.add(missingKey);
+    const missing = await patchWith([puts[0].Key, missingKey]);
+    assert.equal(missing.status, 400);
+    assert.match((await missing.json()).error, /not found/i);
+    assert.deepEqual(heads, [missingKey]);
+    assert.equal(store.updated, null);
+    assert.equal((await patchWith([puts[0].Key, ownKey, "https://cdn.example.invalid/new.jpg"])).status, 400);
+    assert.equal((await patchWith([puts[0].Key, ownKey, "https://cdn.example.invalid/ext.jpg"])).status, 200);
+    assert.equal(heads.at(-1), ownKey);
+    assert.deepEqual(store.updated.update.$set.image_urls, [puts[0].Key, ownKey, "https://cdn.example.invalid/ext.jpg"]);
+
+    // Creating a property accepts only the caller's own direct keys (plus external URLs).
+    const createWith = (keys) => {
+      const form = new FormData();
+      form.append("name", "Flat");
+      form.append("imageUrls", JSON.stringify(keys));
+      return fetch(base, { method: "POST", body: form });
+    };
+    assert.equal((await createWith([puts[0].Key])).status, 400, "existing stored keys belong to another record");
+    assert.equal((await createWith([otherUserKey])).status, 403);
+    store.created = null;
+    assert.equal((await createWith([ownKey, "https://cdn.example.invalid/new.jpg"])).status, 400);
+    assert.equal((await createWith([ownKey])).status, 201);
+    assert.deepEqual(store.created.image_urls, [ownKey]);
+
+    // A foreign owner cannot patch or delete the property.
+    store.existing.owner_id = { _id: "owner-2", name: "Other owner" };
+    store.existing.ownerships = [];
+    store.deleted = null;
+    assert.equal((await patchWith([puts[0].Key])).status, 403);
+    assert.equal((await fetch(`${base}/p1`, { method: "DELETE" })).status, 403);
+    assert.equal(store.deleted, null);
+    store.existing.owner_id = { _id: "owner-1", name: "Owner" };
+    assert.equal((await fetch(`${base}/p1`, { method: "DELETE" })).status, 200);
+    assert.equal(store.deleted, "p1");
   });
 });
