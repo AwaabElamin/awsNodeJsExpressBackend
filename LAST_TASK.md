@@ -2,7 +2,7 @@
 
 Capilot do not know how to setup paypal button
 
-Updated: 2026-12-13
+Updated: 2026-12-14
 
 Auto-update policy:
 - Update this file at the end of every completed request.
@@ -10,6 +10,9 @@ Auto-update policy:
 - Purpose: give an instant answer to "what was last task we did?" after reopen.
 
 Last task:
+- **COMPLETED LOCALLY / NO API CHANGE — 2026-12-14:** Frontend mobile preview now runs in persistent local Expo Go LAN mode on port 8081, using the unchanged deployed website and its existing backend. Metro/Android SDK 54 manifest and the compiled 4,674,586-byte Android bundle were verified; four frontend mobile tests passed. No backend code, data, configuration or deployment changes; no new backend tests needed/run. No emulator or physical phone execution/screenshots verified, and Expo Go does not replace the signed Play app or qualifying closed testing. Updated task records remain uncommitted for this request; prior production/Google Play blockers remain.
+
+Previous task:
 - **DEPLOYED / INTERNAL TEST PUBLISHED — 2026-12-13:** Release deletion/safety changes and real persistence test were committed/pushed on dev/main `b1f7947`. Deployed a tracked-source-only overlay over the pinned existing live Lambda image, preserving unchanged Linux dependencies/runtime; Linux bcrypt/module loading and Lambda update passed. Full suite: 113 passed, 2 opt-in skips, 0 failures; separately enabled real MongoDB/S3 deletion test passed. Live disposable-account login/deletion and re-registration stale-token rejection passed, as did public vehicle/grocery/property APIs and unauthenticated deletion protection; exact generated records were cleaned and no customer account changed. Frontend main `89bb076` deployed successfully (Amplify job 56), with build/lint and live mobile-width checks passed. Google internal Android release 1 (1.0.0) is available to approved testers: https://play.google.com/apps/internaltest/4701753708604431296. Setup 9/11; ratings completed and Data safety types saved only as draft. No public production release or closed test yet: 12 genuine opted-in closed testers for 14 days, final store assets, Data safety purposes/sharing verification, Property Management safety and retained-record/security-marker/provider-backup periods remain outstanding. No physical Android device connected/tested; frontend mobile work is still uncommitted and requested native features/iOS unfinished. No further backend application changes for the final Console actions; temporary main worktree retained for audit.
 
 Previous task:
