@@ -24,6 +24,7 @@ const groceryProductSchema = new mongoose.Schema({
     specifications: { type: String, default: '', maxlength: 2000 },
     customerRatingReviews: { type: [mongoose.Schema.Types.Mixed], default: [] },
     ownerId: { type: mongoose.Schema.Types.ObjectId, required: true, index: true },
+    moderationHidden: { type: Boolean, default: false },
     email: { type: String, required: true, index: true }
 }, { timestamps: true, collection: 'products' });
 
@@ -31,14 +32,22 @@ const groceryProductModel = DB.getModel('groceries', 'GroceryProduct', groceryPr
 
 class GroceryProducts {
     static async getContactTarget(id) {
-        return groceryProductModel.findById(id).select('title price ownerId email').lean().exec();
+        return groceryProductModel.findOne({ _id: id, moderationHidden: { $ne: true } }).select('title price ownerId email').lean().exec();
     }
     static async getPublicProducts() {
-        return groceryProductModel.find({})
+        return groceryProductModel.find({ moderationHidden: { $ne: true } })
             .select('title category unit price country state mainPhoto photos ingredients aboutItem aboutBrand specifications customerRatingReviews createdAt ownerId email')
             .sort({ createdAt: -1 })
             .lean()
             .exec();
+    }
+
+    static async getByIdAdmin(id) {
+        return groceryProductModel.findById(id).lean().exec();
+    }
+
+    static async hideByIdAdmin(id, session) {
+        return groceryProductModel.findByIdAndUpdate(id, { $set: { moderationHidden: true } }, { new: true, session }).lean().exec();
     }
 
     static async getProductsForOwner(ownerId, email) {

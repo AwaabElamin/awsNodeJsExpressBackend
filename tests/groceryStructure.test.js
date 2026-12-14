@@ -8,6 +8,7 @@ let created;
 let savedProduct;
 let inboxOwner;
 let appended;
+mock('../models/safety', { send: async (first, second, write) => write({}) });
 mock('../models/users', {
     findPlatformOwnerById: async () => ({ _id: 'seller' }),
     getPublicSellerProfiles: async (ids, emails, platform) => {
@@ -30,6 +31,7 @@ mock('../models/groceryProduct', {
     addProduct: async (data, ownerId) => { savedProduct = { ...data, ownerId }; return savedProduct; }
 });
 mock('../models/groceryMessage', {
+    getByIdAdmin: async () => ({ ownerId: 'owner', visitorId: 'visitor' }),
     create: async (data) => { created = data; },
     listForOwner: async (ownerId) => { inboxOwner = ownerId; return []; },
     markOwnerRead: async () => null,

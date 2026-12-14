@@ -30,6 +30,7 @@ function ownedProject(id, ownerId) {
     return store.projects.find((project) => String(project._id) === String(id) && String(project.ownerId) === String(ownerId)) || null;
 }
 
+mockModule('../models/accountDeletion', { hasDeletedEmail: async () => false });
 mockModule('../models/users', {
     findByEmail: async (email) => Object.values(accounts).find((account) => account.email === email) || null,
     getManagedAccountForAdmin: async (id) => Object.values(accounts).find((account) => String(account._id) === String(id)) || null

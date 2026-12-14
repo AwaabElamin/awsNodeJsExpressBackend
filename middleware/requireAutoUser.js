@@ -1,5 +1,6 @@
 const JwtManager = require('../jwt/jwtManager');
 const users = require('../models/users');
+const AccountDeletion = require('../models/accountDeletion');
 const { DEACTIVATED_MESSAGE } = require('../controllers/auth');
 
 module.exports = async (req, res, next) => {
@@ -23,6 +24,11 @@ module.exports = async (req, res, next) => {
         if (!account || account.emailVerified === false) {
             return res.status(401).json({ status: 'fail', message: 'Unauthenticated.' });
         }
+        const hasAccountId = Object.prototype.hasOwnProperty.call(payload, 'accountId');
+        if ((hasAccountId && (typeof payload.accountId !== 'string' || payload.accountId !== String(account._id))) ||
+            (!hasAccountId && await AccountDeletion.hasDeletedEmail(account.email))) {
+            return res.status(401).json({ status: 'fail', message: 'Unauthenticated.' });
+        }
         if (account.isActive === false) {
             return res.status(403).json({ status: 'fail', code: 'ACCOUNT_DEACTIVATED', message: DEACTIVATED_MESSAGE });
         }
@@ -35,6 +41,7 @@ module.exports = async (req, res, next) => {
             lastname: account.lastname,
             phone: account.phone,
             role: account.role,
+            contentPolicyVersion: account.contentPolicyVersion,
             platforms: Array.isArray(account.platforms) ? account.platforms : [],
             emailVerified: account.emailVerified
         };

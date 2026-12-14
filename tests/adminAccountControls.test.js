@@ -25,6 +25,7 @@ const calls = { setActive: [], warnings: [], removed: [], deletedThreads: [] };
 
 const managed = (id) => Object.values(accounts).find((account) => String(account._id) === String(id) && account.role !== 'Admin') || null;
 
+mockModule('../models/accountDeletion', { hasDeletedEmail: async () => false });
 mockModule('../models/users', {
     findByEmail: async (email) => Object.values(accounts).find((account) => account.email === email) || null,
     findByLoginId: async (loginId) => Object.values(accounts).find((account) => account.email === loginId) || null,

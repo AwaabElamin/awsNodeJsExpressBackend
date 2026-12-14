@@ -22,18 +22,18 @@ schema.index({ visitorId: 1, lastMessageAt: -1 });
 const model = DB.getModel('groceries', 'GroceryMessage', schema);
 
 module.exports = {
-    create: (data) => model.create(data),
+    create: async (data, session) => session ? (await model.create([data], { session }))[0] : model.create(data),
     listForOwner: (ownerId) => model.find({ ownerId }).sort({ lastMessageAt: -1 }).lean().exec(),
     listForVisitor: (visitorId) => model.find({ visitorId }).sort({ lastMessageAt: -1 }).lean().exec(),
     markVisitorRead: (id, visitorId) => model.findOneAndUpdate(
         { _id: id, visitorId }, { $set: { visitorUnreadCount: 0 } }, { new: true }
     ).lean().exec(),
-    appendMessage: (id, accountId, sender, body) => model.findOneAndUpdate(
+    appendMessage: (id, accountId, sender, body, session) => model.findOneAndUpdate(
         { _id: id, [sender === 'owner' ? 'ownerId' : 'visitorId']: accountId },
         { $push: { messages: { sender, body, createdAt: new Date() } },
             $inc: { [sender === 'owner' ? 'visitorUnreadCount' : 'ownerUnreadCount']: 1 },
             $set: { lastMessageAt: new Date() } },
-        { new: true, runValidators: true }
+        { new: true, runValidators: true, session }
     ).lean().exec(),
     markOwnerRead: (id, ownerId) => model.findOneAndUpdate(
         { _id: id, ownerId }, { $set: { ownerUnreadCount: 0 } }, { new: true }
@@ -42,5 +42,5 @@ module.exports = {
     listForAccountAdmin: (account) => model.find({ $or: [{ ownerId: account._id }, { visitorId: account._id }] })
         .sort({ lastMessageAt: -1 }).lean().exec(),
     getByIdAdmin: (id) => model.findById(id).lean().exec(),
-    deleteByIdAdmin: (id) => model.findByIdAndDelete(id).select('_id').lean().exec()
+    deleteByIdAdmin: (id, session) => model.findByIdAndDelete(id, { session }).select('_id').lean().exec()
 };

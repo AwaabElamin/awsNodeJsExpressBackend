@@ -47,6 +47,7 @@ async function createApp(options = {}) {
   const clientProjectsRouter = require('./routes/clientProjects');
   const adminUsersRouter = require('./routes/adminUsers');
   const adminClientProjectsRouter = require('./routes/adminClientProjects');
+  const safetyRouter = require('./routes/safety');
   const propertyManagementRouter = require('./propertyManagement/routes');
 
   app.use('/', authorizeRouter);
@@ -61,6 +62,7 @@ async function createApp(options = {}) {
   app.use('/client-projects', clientProjectsRouter);
   app.use('/admin/users', adminUsersRouter);
   app.use('/admin/client-projects', adminClientProjectsRouter);
+  app.use('/safety', safetyRouter);
   app.use('/property-management/api', propertyManagementRouter);
 
   // error handler

@@ -14,6 +14,7 @@ const usedCarSchema = new mongoose.Schema({
     photos: { type: [String], default: [] },
     imagesFolder: String,
     ownerId: { type: mongoose.Schema.Types.ObjectId, index: true },
+    moderationHidden: { type: Boolean, default: false },
     email: { type: String, required: true, index: true }
 });
 
@@ -21,17 +22,25 @@ const usedCarModel = DB.getModel('carshop', 'usedCars', usedCarSchema);
 
 class AutoUsedCars {
     static async getContactTarget(id) {
-        return usedCarModel.findById(id)
+        return usedCarModel.findOne({ _id: id, moderationHidden: { $ne: true } })
             .select('make model year price ownerId email')
             .lean()
             .exec();
     }
 
     static async getPublicCars() {
-        return usedCarModel.find({})
+        return usedCarModel.find({ moderationHidden: { $ne: true } })
             .select('make model color year price country state description mainImage photos imagesFolder ownerId')
             .lean()
             .exec();
+    }
+
+    static async getByIdAdmin(id) {
+        return usedCarModel.findById(id).lean().exec();
+    }
+
+    static async hideByIdAdmin(id, session) {
+        return usedCarModel.findByIdAndUpdate(id, { $set: { moderationHidden: true } }, { new: true, session }).lean().exec();
     }
 
     static async getCarsForOwner(ownerId, email) {

@@ -1,6 +1,7 @@
 const JwtManager = require('../jwt/jwtManager');
 const bcrypt = require('bcrypt');
 const userModel = require('../models/users');
+const AccountDeletion = require('../models/accountDeletion');
 const DEACTIVATED_MESSAGE = 'Your account has been deactivated by Awaaab LLC. Contact support if you believe this is a mistake.';
 exports.DEACTIVATED_MESSAGE = DEACTIVATED_MESSAGE;
 exports.login = async (req, res) => {
@@ -18,7 +19,7 @@ exports.login = async (req, res) => {
                     return res.status(403).json({ status: 'fail', code: 'ACCOUNT_DEACTIVATED', message: DEACTIVATED_MESSAGE });
                 }
                 if (bcrypt.compareSync(password, userFound.password)) {
-                    const data = { email: userFound.email };
+                    const data = { email: userFound.email, accountId: String(userFound._id) };
                     const jwt = new JwtManager();
                     const token = jwt.generate(data);
                     res.json({ status: 'success', accessToken: token, email: userFound.email, _id: userFound._id, role: userFound.role || 'Client' });
@@ -57,7 +58,7 @@ exports.authorize = async (req, res, next) => {
     let data;
     try {
         data = jwt.verify(token);
-        if (!data || data.autoHub === true) {
+        if (!data || data.autoHub === true || typeof data.email !== 'string') {
             return res.status(401).json({ status: 'fail', message: 'Unauthenticated' });
         }
     } catch (err) {
@@ -69,6 +70,10 @@ exports.authorize = async (req, res, next) => {
     try {
         if (typeof data.email === 'string') {
             const account = await userModel.findByEmail(data.email.trim().toLowerCase());
+            if (!account || (data.accountId && data.accountId !== String(account._id)) ||
+                (!data.accountId && await AccountDeletion.hasDeletedEmail(account.email))) {
+                return res.status(401).json({ status: 'fail', message: 'Unauthenticated' });
+            }
             if (account && account.isActive === false) {
                 return res.status(403).json({ status: 'fail', code: 'ACCOUNT_DEACTIVATED', message: DEACTIVATED_MESSAGE });
             }

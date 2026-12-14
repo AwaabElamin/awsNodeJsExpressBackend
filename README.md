@@ -24,6 +24,42 @@ npm start
 
 The container exposes port `3000` and provides `GET /health` for ECS health checks.
 
+## Personal account deletion
+
+`DELETE /users/account` requires a primary Awaaab bearer session, the current
+password and `{ "confirmation": "DELETE", "password": "..." }`. It never accepts
+a target account ID from the caller and does not allow deleting an Admin account.
+
+The account is locked before media cleanup. Primary profile data, owned
+Auto/Groceries listings and the user's authored marketplace messages are removed
+from active storage; other participants' messages are preserved. Shared client
+projects/briefs and potentially linked property accounts are retained for review,
+not deleted based on an email match. The response is
+`{ status: 'success', data: { deleted: true, reviewId } }` only after the database
+transaction completes. A minimal deletion/security record prevents legacy
+email-only sessions being reused after same-email registration.
+
+`GET /users/account-deletion-reviews` is Admin-only and lists pending references
+for manual shared-record review. The frontend exposes this queue at
+`/admin/account-deletion-reviews`. Retention decisions and independent accounts
+still need review; an empty personal profile is not proof that every business
+record or backup was erased.
+
+Deployment requires MongoDB transaction support with the named connections on
+the shared MongoDB client, `AUTOHUB_S3_BUCKET`, and permissions to list/delete
+objects under the exact `autohub/<account-id>/` prefix. S3/object versions and
+provider database backups are not erased by this endpoint. Do not promise
+immediate backup deletion. A cleanup failure returns an explicit error and leaves
+the account locked for retry with the same session/password or support assistance.
+No live customer deletion is part of local validation.
+
+An opt-in integration test creates disposable accounts/listings/conversations and
+S3 objects, checks real transaction cleanup and shared-record retention, then
+removes only those temporary records. With an explicitly configured test
+environment, run `ACCOUNT_DELETION_DB_TEST=1 node --test tests/accountDeletionPersistence.test.js`
+(set the variable with `$env:ACCOUNT_DELETION_DB_TEST='1'` in PowerShell).
+Never substitute customer accounts for its generated fixtures.
+
 ## BuildSudan staged client authentication
 
 Successful `POST /buildsudan/api/settings/public/login` responses include an

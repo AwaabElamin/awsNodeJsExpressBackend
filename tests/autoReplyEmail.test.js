@@ -9,7 +9,9 @@ function mockModule(name, exports) {
 let conversation;
 mockModule('../models/users', {});
 mockModule('../models/autoUsedCar', {});
+mockModule('../models/safety', { send: async (first, second, write) => write({}) });
 mockModule('../models/autoMessage', {
+    getByIdAdmin: async () => conversation && { ...conversation, ownerId: 'owner', visitorId: 'visitor' },
     appendOwnerMessage: async (id, ownerId, body) => {
         assert.equal(id, '66df353d38a9a756b1b85ec4');
         assert.equal(ownerId, 'owner');

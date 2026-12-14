@@ -11,6 +11,9 @@ const userSchema = new mongoose.Schema({
     role: { type: String, enum: ['Visitors', 'Client', 'Admin'], default: 'Client' },
     platforms: { type: [String], default: [] },
     isActive: { type: Boolean, default: true },
+    deletionPending: { type: Boolean, default: false },
+    contentPolicyVersion: { type: String, default: '' },
+    contentPolicyAcceptedAt: { type: Date, default: null },
     warnings: {
         type: [{
             message: { type: String, required: true, trim: true, maxlength: 1000 },
@@ -29,6 +32,13 @@ const userSchema = new mongoose.Schema({
 
 const userModel = mongoose.model('User', userSchema);
 class UserCollection {
+    static async acceptContentPolicy(id, version) {
+        return userModel.findOneAndUpdate(
+            { _id: id, isActive: { $ne: false }, emailVerified: { $ne: false } },
+            { $set: { contentPolicyVersion: version, contentPolicyAcceptedAt: new Date() } },
+            { new: true, projection: '_id contentPolicyVersion contentPolicyAcceptedAt' }
+        ).lean();
+    }
     static async createWorkspace(email) {
         return userModel.findOneAndUpdate(
             { email, role: 'Visitors', emailVerified: { $ne: false } },

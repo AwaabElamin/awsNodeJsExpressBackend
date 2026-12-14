@@ -5,11 +5,13 @@ function mockModule(name, exports) {
     require.cache[filename] = { id: filename, filename, loaded: true, exports };
 }
 let created;
+mockModule('../models/safety', { send: async (first, second, write) => write({}) });
 mockModule('../models/users', { findPlatformOwnerById: async () => ({ _id: 'seller' }) });
 mockModule('../models/autoUsedCar', {
     getContactTarget: async () => ({ _id: '66df353d38a9a756b1b85ec4', ownerId: 'seller', make: 'Toyota' })
 });
 mockModule('../models/autoMessage', {
+    getByIdAdmin: async () => null,
     createConversation: async (data) => { created = data; return { _id: 'inquiry', ...data }; },
     appendForAccount: async () => null
 });

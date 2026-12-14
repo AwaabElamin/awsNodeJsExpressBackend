@@ -2,7 +2,7 @@
 
 Capilot do not know how to setup paypal button
 
-Updated: 2026-12-06
+Updated: 2026-12-13
 
 Auto-update policy:
 - Update this file at the end of every completed request.
@@ -10,6 +10,57 @@ Auto-update policy:
 - Purpose: give an instant answer to "what was last task we did?" after reopen.
 
 Last task:
+- **IN PROGRESS — 2026-12-13:** Owner approved release commits/deployment to `main` and existing Lambda hosting. Added `tests/accountDeletionPersistence.test.js` and documented its explicit opt-in configuration. Live generated-account/listing/chat/S3 validation passed with real MongoDB transactions, shared-project retention and exact-record cleanup; no customer account was changed. Lambda-role list/delete simulation passed. Full suite: 113 passed, 2 opt-in skips, 0 failures; frontend build/lint passed. Production integration will preserve the already-live Lambda migration baseline and dependencies. Deployment and live API validation remain pending; Google Play still requires 12 genuine testers for 14 days.
+
+Previous task:
+- **COMPLETED LOCALLY — 2026-12-13:** Added `controllers/accountDeletion.js`, `models/accountDeletion.js`, `lib/accountDeletionMedia.js`, protected deletion/review routes and 11 focused deletion/access/media test cases. Primary JWTs now bind to account IDs and reject deleted legacy identities. Deletion locks the account, removes exact-prefix active S3 media and account-owned listings/profile/authored chat messages, and transactionally removes the primary user; shared business/property records are retained for admin review. Storage failures remain explicit and allow retry with the existing session/password. Updated README and integrated Auto/Groceries versioned policy acceptance, reports, transactional account-pair blocks and admin moderation. Full explicit-file backend suite passed 113, skipped 1, failed 0; syntax/whitespace checks passed. Corresponding frontend build/lint passed and mobile-width browser checks used mocked deletion/report/block/admin endpoints; no real account was deleted. Live Mongo transaction/concurrency checks, S3 permissions, device tests and retained-record/security-marker/provider-backup periods remain unverified; active-object cleanup does not erase object versions or backups. Changes remain uncommitted on `dev` and undeployed; Property Management safety remains incomplete. Local frontend server stopped. No Google Play bundle upload, review submission or production release; required closed testing and deployment authorization remain outstanding.
+
+Previous task:
+- **COMPLETED — 2026-12-13:** Inspected Auto/Groceries listing and safety route response shapes to supply mock-browser fixtures. No application changes, tests or browser verification; existing work remains uncommitted and undeployed.
+
+Previous task:
+- **COMPLETED — 2026-12-13:** Confirmed `models/autoUsedCar.js`, `autoMessage.js`, `groceryProduct.js` and `groceryMessage.js` register their existing models at module require time after named DB connections are initialized; no deletion accessor or application code changes needed. No tests run for this lookup. Existing work remains uncommitted and undeployed; live Mongo verification remains outstanding.
+
+Previous task:
+- **COMPLETED LOCALLY — 2026-12-13:** Integrated Auto/Groceries reports, blocks and admin review, tightened `requireAutoUser` identity/tombstone checks and fixed message-storage failure responses. Frontend build/lint passed; backend suite passed 112 with 1 opt-in live-DB chat test skipped. Mongo transaction/concurrency and browser/device verification remain outstanding; Property Management safety is not covered. Work remains uncommitted and undeployed.
+
+Previous task:
+- **PAUSED — 2026-12-13:** Added Auto/Groceries report and block endpoints, transactional pair checks for message sends, admin report actions and frontend controls. Earlier affected tests passed 18; the subsequent full suite recorded 78 passes, 6 failures and 1 skip because concurrent deletion work referenced a missing `models/accountDeletion` module. Frontend build/lint passed. Live Mongo transaction, browser/device and integrated tests remain outstanding; Property Management safety is out of scope. Changes are uncommitted and undeployed.
+
+Previous task:
+- **PARTIAL — 2026-12-13:** Added versioned content-policy acceptance stored on authenticated users, with Auto/Groceries listing creation/edit, photo-upload and chat-send route enforcement; frontend prompts for agreement. Backend suite using explicit test file paths passed 93 tests, 1 skipped; `node --test tests/` failed on Windows directory resolution. Frontend build/lint passed (existing chunk-size warning). Reports, blocks, admin report review and Property Management acceptance are not implemented. Live DB, browser and device verification remain outstanding; changes are uncommitted and undeployed.
+
+Previous task:
+- **COMPLETED LOCALLY — 2026-12-13:** Frontend added persistent local Android release signing and built a protected-upload-key-signed arm64 AAB; no backend code changes. Four mobile tests, frontend lint, signing safeguard, bundle signature/content and 13-library ELF alignment checks passed. Saved the existing privacy-policy URL in Play Console as a draft. No upload, review submission, device/generated-APK testing or release; requested native features and store setup remain unfinished. Mobile and task records remain uncommitted.
+
+Previous task:
+- **COMPLETED — 2026-12-13:** Verified reviewer-account login and its own authenticated profile after email confirmation, with Visitors privileges. Used the server-normalized email for the profile request and protected local credential record. No backend code changes or deployment; no store release. Task records remain uncommitted.
+
+Previous task:
+- **PARTIAL — 2026-12-13:** Registered the approved Google Play reviewer account through the live normal-registration endpoint, without administrator privileges or backend code changes. Registration succeeded; login returned HTTP 403 pending email confirmation. Credentials are stored outside repositories in a user-restricted local directory. Owner must confirm the email before signed-in testing; no deployment or store submission. Task records remain uncommitted.
+
+Previous task:
+- **PUBLISHED — 2026-12-13:** Frontend published its privacy policy and footer link on `main` as `32929b3`; Amplify job 55 succeeded and the live page rendered. Production-based frontend build and lint passed (existing chunk-size warning). No backend code changed; retention and backup details require review. Android device testing and app-store release remain outstanding; frontend `dev` and task records remain uncommitted.
+
+Previous task:
+- **COMPLETED LOCALLY — 2026-12-13:** Frontend added a privacy policy and footer link, including manual deletion requests; no backend code changes. Frontend build and lint passed, and the policy was checked in a local mobile-width browser. The policy is not deployed; retention details require review, and mobile/device testing remains outstanding. Frontend and task-record changes remain uncommitted.
+
+Previous task:
+- **PARTIAL — 2026-12-13:** The frontend Expo shell now has a locally built, debug-signed arm64 Android test APK using the existing website and backend; no backend application code changed. Gradle succeeded and APK identity, signature and embedded JavaScript were verified. No device or authenticated tests, production signing, store upload or deployment. Requested native features remain unimplemented; frontend work and task records are uncommitted.
+
+Previous task:
+- **PARTIAL — 2026-12-13:** The frontend added an Expo mobile foundation that loads the deployed website and its existing backend; no backend application changes. Android/iOS JavaScript exports, navigation tests, mobile lint and frontend build/lint passed. Native binaries, device/authenticated flows, push, biometrics, offline listings and native sharing are not yet completed or tested. No deployment; frontend and task-record changes remain uncommitted.
+
+Previous task:
+- **COMPLETED — 2026-12-13:** Deployed the frontend's installable mobile web version without backend code changes. Frontend `main` commits `a6c603e` and `bd9de70`; Amplify job 54 succeeded after correcting the hosting rewrite for the manifest. Live mobile-width Chromium loaded all three public listing categories from the existing API and reported no installability errors. Frontend build, lint and tests passed. Native store apps and requested native features remain unbuilt; authenticated and physical-device flows untested. This task record remains uncommitted.
+
+Previous task:
+- **PARTIAL — 2026-12-13:** The Awaaab frontend added home-screen web app metadata using the same existing API; no backend application changes. Frontend build, lint and four tests passed; a 390px Chromium preview rendered live API listings and reported no installability errors. No deployment, signed-in or physical-device testing. Android/iOS store apps remain unbuilt, and Apple may reject a website-only wrapper. User requested biometric sign-in, push for new messages, read-only offline public listings and native sharing; these are not implemented. Frontend changes and this task record are uncommitted.
+
+Previous task:
+- **COMPLETED — 2026-12-12:** Investigated the Awaaab frontend data outage; no backend application changes were needed. With approval, the frontend's existing `dev` API default was released narrowly to `main` as `bbae685`; Amplify job 52 succeeded. Live API health and all three public homepage endpoints returned 200, browser JSON-header CORS passed, and the production frontend rendered 17 cards across all three categories without listing alerts. Frontend build and lint passed; the temporary server stopped. Authenticated flows untested; this backend task record remains uncommitted.
+
+Previous task:
 - **COMPLETED — APP RUNNER RETIRED — 2026-12-06:** Committed `a85175e` and pushed backend `dev`. Built/pushed `awaaab-backend-lambda:staging`, created `AwaaabLambdaBackendRole`, Lambda `AwaaabBackendStaging`, HTTP API `05s5z0st8f`, API domain `api.awaab.net`, and Route53 cutover. Enabled both direct-upload flags on Lambda. Deleted App Runner service `BackendNodeJsAppRunner` (`7f8161bcad2e4b5384973cb0c5941636`) on explicit owner request. Post-deletion: App Runner is absent, its hostname does not resolve, and public `/health` plus `/buildsudan/api/health` remain 200. S3 POST smoke tests for awaab.net and injaz.info passed and test objects were deleted. No live authenticated transaction, Android-device/EAS or production frontend deployment was performed.
 
 Previous task:

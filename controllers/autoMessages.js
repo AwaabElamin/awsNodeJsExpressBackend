@@ -3,6 +3,8 @@ const mongoose = require('mongoose');
 const users = require('../models/users');
 const usedCars = require('../models/autoUsedCar');
 const messages = require('../models/autoMessage');
+const safety = require('../models/safety');
+const { findParticipantThread } = require('../lib/safetyConversation');
 
 const normalizeEmail = (value) => String(value || '').trim().toLowerCase();
 const cleanText = (value, limit) => typeof value === 'string' ? value.trim().slice(0, limit) : '';
@@ -53,7 +55,7 @@ exports.startConversation = async (req, res, next) => {
 
         const visitorToken = crypto.randomBytes(32).toString('base64url');
         const vehicleLabel = [vehicle.year, vehicle.make, vehicle.model].filter(Boolean).join(' ').slice(0, 200);
-        const conversation = await messages.createConversation({
+        const conversation = await safety.send(req.account._id, owner._id, (session) => messages.createConversation({
             vehicleId: vehicle._id,
             vehicleLabel,
             ownerId: owner._id,
@@ -65,7 +67,7 @@ exports.startConversation = async (req, res, next) => {
             ownerUnreadCount: 1,
             visitorUnreadCount: 0,
             lastMessageAt: new Date()
-        });
+        }, session));
 
         return res.status(201).json({
             status: 'success',
@@ -79,7 +81,8 @@ exports.startConversation = async (req, res, next) => {
             }
         });
     } catch (error) {
-        return next(error);
+        if (error.code === 'SAFETY_BLOCKED') return res.status(403).json({ status: 'fail', message: error.message });
+        return res.status(503).json({ status: 'fail', message: 'Messaging is temporarily unavailable. Please try again.' });
     }
 };
 
@@ -114,13 +117,18 @@ exports.replyAsOwner = async (req, res, next) => {
         }
         const body = validateMessage(req.body?.message);
         if (!body) return res.status(400).json({ status: 'fail', message: 'Enter a message of 1 to 2000 characters.' });
-        const conversation = await messages.appendOwnerMessage(req.params.id, req.account._id, body);
+        const participant = await findParticipantThread('auto', req.params.id, req.account);
+        if (!participant?.isOwner) return res.status(404).json({ status: 'fail', message: 'Conversation not found.' });
+        if (!participant.otherId) return res.status(409).json({ status: 'fail', message: 'The other account is unavailable.' });
+        const conversation = await safety.send(req.account._id, participant.otherId,
+            (session) => messages.appendOwnerMessage(req.params.id, req.account._id, body, session));
         if (!conversation) {
             return res.status(404).json({ status: 'fail', message: 'Conversation not found.' });
         }
         return res.json({ status: 'success', data: conversation });
     } catch (error) {
-        return next(error);
+        if (error.code === 'SAFETY_BLOCKED') return res.status(403).json({ status: 'fail', message: error.message });
+        return res.status(503).json({ status: 'fail', message: 'Messaging is temporarily unavailable. Please try again.' });
     }
 };
 
@@ -152,13 +160,18 @@ exports.replyAsVisitor = async (req, res, next) => {
         if (!body) {
             return res.status(400).json({ status: 'fail', message: 'Enter a message of 1 to 2000 characters.' });
         }
-        const conversation = await messages.appendForAccount(req.params.id, req.account, body);
+        const participant = await findParticipantThread('auto', req.params.id, req.account);
+        if (!participant?.isVisitor) return res.status(404).json({ status: 'fail', message: 'Conversation not found.' });
+        if (!participant.otherId) return res.status(409).json({ status: 'fail', message: 'The other account is unavailable.' });
+        const conversation = await safety.send(req.account._id, participant.otherId,
+            (session) => messages.appendForAccount(req.params.id, req.account, body, session));
         if (!conversation) {
             return res.status(404).json({ status: 'fail', message: 'Conversation not found.' });
         }
         return res.json({ status: 'success', data: toGuestConversation(conversation) });
     } catch (error) {
-        return next(error);
+        if (error.code === 'SAFETY_BLOCKED') return res.status(403).json({ status: 'fail', message: error.message });
+        return res.status(503).json({ status: 'fail', message: 'Messaging is temporarily unavailable. Please try again.' });
     }
 };
 

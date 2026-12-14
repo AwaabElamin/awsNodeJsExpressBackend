@@ -44,26 +44,28 @@ class AutoMessageCollection {
         ).select('-visitorTokenHash').lean().exec();
     }
 
-    static async appendForAccount(id, account, body) {
+    static async appendForAccount(id, account, body, session) {
         return autoMessageModel.findOneAndUpdate(
             { _id: id, ...this.visitorFilter(account) },
             { $push: { messages: { sender: 'visitor', body, createdAt: new Date() } },
                 $inc: { ownerUnreadCount: 1 }, $set: { lastMessageAt: new Date() } },
-            { new: true, runValidators: true }
+            { new: true, runValidators: true, session }
         ).select('-visitorTokenHash').lean().exec();
     }
 
-    static async appendOwnerMessage(id, ownerId, body) {
+    static async appendOwnerMessage(id, ownerId, body, session) {
         return autoMessageModel.findOneAndUpdate(
             { _id: id, ownerId },
             { $push: { messages: { sender: 'owner', body, createdAt: new Date() } },
                 $inc: { visitorUnreadCount: 1 }, $set: { lastMessageAt: new Date() } },
-            { new: true, runValidators: true }
+            { new: true, runValidators: true, session }
         ).select('-visitorTokenHash').lean().exec();
     }
 
-    static async createConversation(data) {
-        return autoMessageModel.create(data);
+    static async createConversation(data, session) {
+        if (!session) return autoMessageModel.create(data);
+        const [created] = await autoMessageModel.create([data], { session });
+        return created;
     }
 
     static async listForOwner(ownerId) {
@@ -138,8 +140,8 @@ class AutoMessageCollection {
         return autoMessageModel.findById(id).select('-visitorTokenHash').lean().exec();
     }
 
-    static async deleteByIdAdmin(id) {
-        return autoMessageModel.findByIdAndDelete(id).select('_id').lean().exec();
+    static async deleteByIdAdmin(id, session) {
+        return autoMessageModel.findByIdAndDelete(id, { session }).select('_id').lean().exec();
     }
 }
 

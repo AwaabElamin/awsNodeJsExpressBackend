@@ -3,6 +3,7 @@ var router = express.Router();
 const JwtManager = require('../jwt/jwtManager');
 const authorizationController = require('../controllers/auth');
 const usersController = require('../controllers/users');
+const accountDeletionController = require('../controllers/accountDeletion');
 const { rateLimit } = require('express-rate-limit');
 
 const passwordResetRequestLimit = rateLimit({
@@ -32,6 +33,8 @@ router.post('/userInfo',authorizationController.authorize,usersController.getUse
 router.post('/workspace', authorizationController.authorize, usersController.createWorkspace);
 router.post('/profile/photo-upload-url', authorizationController.authorize, usersController.createProfilePhotoUploadUrl);
 router.put('/profile', authorizationController.authorize, usersController.updateProfile);
+router.delete('/account', passwordResetConfirmLimit, accountDeletionController.deleteAccount);
+router.get('/account-deletion-reviews', authorizationController.authorize, accountDeletionController.listReviews);
 // Education and Experience routes are now handled in their own files.
 
 module.exports = router;
