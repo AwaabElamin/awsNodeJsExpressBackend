@@ -23,6 +23,7 @@ const propertySchema = new mongoose.Schema(
         percentage: Number,
       },
     ],
+    moderation_hidden: { type: Boolean, default: false },
   },
   {
     timestamps: { createdAt: "created_at" },

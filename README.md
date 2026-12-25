@@ -31,7 +31,8 @@ password and `{ "confirmation": "DELETE", "password": "..." }`. It never accepts
 a target account ID from the caller and does not allow deleting an Admin account.
 
 The account is locked before media cleanup. Primary profile data, owned
-Auto/Groceries listings and the user's authored marketplace messages are removed
+Auto/Groceries listings and the user's authored marketplace messages, including
+property conversation messages, are removed
 from active storage; other participants' messages are preserved. Shared client
 projects/briefs and potentially linked property accounts are retained for review,
 not deleted based on an email match. The response is
@@ -167,6 +168,32 @@ persistence, set `CHAT_DB_TEST=1` and run
 temporary conversations with random participant IDs and deletes those exact
 records in `finally`; it never changes users, listings, or existing chats.
 Account verification and password-reset emails still use SMTP.
+
+Property conversations are separate from one-way public property inquiries and
+legacy property-office messages. `POST /property-messaging/conversations` accepts
+`propertyId` and `message` for a visible vacant listing. The same visitor and
+inbox paths listed above are available under `/property-messaging`; the inbox is
+restricted to the assigned company Admin. They require a primary Awaaab session,
+and sending requires content-policy acceptance and the existing rate limits.
+The visitor's registered name and email are shared with the admin. Participants
+can report or block through `/safety/property`; blocking applies to the account
+pair across marketplaces. Company admins review reports through the existing
+safety dashboard. Property conversations live in the default users database and
+use MongoDB transactions; property listings remain in the property database.
+
+The recipient is the active, verified primary Admin with username `admin` set up
+by `npm run setup:admin`; no property owner is selected. Conversations remain
+bound to that account's ID. Preserve that account when changing credentials:
+replacing or demoting it does not automatically transfer historical threads or
+blocks, and messaging pauses rather than choosing another account. An explicit,
+safety-reviewed transfer procedure is required before replacing that account.
+When a visitor deletes their account, their authored property messages and
+contact details are redacted and the visitor ID is cleared, preventing replies.
+Production database transactions and operational moderation remain unverified.
+The opt-in `tests/propertyMessagingPersistence.test.js` runs the conversation,
+moderation and deletion transactions against a disposable local MongoDB replica
+set; it rejects non-loopback or differently named test databases and does not
+contact S3. Production moderation operations still require verification.
 
 ## Visitors and Client workspaces
 
@@ -306,11 +333,14 @@ When the plan can go forward, Admin calls `POST /admin/client-projects/:id/plan/
 - Property-management features are integrated into the Awaab LLC frontend at `/property-management`; the API is mounted at `/property-management/api`.
 - Configure `MONGODB_DB_PROPERTY_MANAGEMENT` (defaults to `PropertyManagement`) to keep properties, users, leases, maintenance, accounting, and visitor inquiries in their own database.
 - Public visitors can browse vacant listings and send inquiries from the listing or contact page. Awaab Admins can review visitor messages in the property dashboard.
+- Signed-in Awaaab accounts can report public property listings via `POST /safety/property/reports` with `kind: "listing"`. Company admins review reports through the existing safety dashboard, and can hide or restore a property without changing its rental status. Hidden properties are excluded from public listing, detail and inquiry endpoints; existing signed image links can remain usable until they expire. Hide/restore uses a MongoDB transaction and requires the property and default database connections to share a MongoDB client. The moderation flow and operational response procedures still require real environment validation.
 - Property admin access uses the existing Awaab account and Admin role. Only Awaab Admins can list, create, update, or delete property-management users; property accounts cannot be assigned the admin role.
+- Property creation is limited to company admins and owners creating their own listings; managers cannot create properties or change ownership. Managers can still edit other permitted property fields. This restriction applies to all API clients after deployment.
 - A verified, active Awaaab Client can use the same Awaaab account to enter Property Management. On first entry the client creates their own office with `POST /property-management/api/auth/provision` (same pattern as `POST /auto/user` and `POST /groceries/user`): it creates an active property account with the same email and the `owner` role, stores an unguessable placeholder password (the client signs in through the Awaaab session), and records `property-management` in the Awaaab account's `platforms`. If an active property account with that email already exists (for example one created by an Awaab Admin), it is returned unchanged and its role continues to control permissions; inactive property accounts are refused. `GET /property-management/api/auth/me` returns the linked property profile; Visitors and unverified or deactivated Clients are denied.
 - Owners, tenants, managers, and contractors can continue signing in with property accounts created by an Awaab Admin. Property-only sessions are stored separately from the Awaaab Client session. Property photos, contract files, voucher attachments and payment proofs are stored in S3 (`PROPERTY_S3_BUCKET`, defaulting to `AUTOHUB_S3_BUCKET`) under the `property-management/` prefix; the API stores keys and returns one-hour presigned GET URLs as `imageUrls`/`fileUrl`/`attachmentUrl`/`proofUrl`, plus the raw `imageKeys` that clients must send back in `imageUrls` when editing. The instance role needs `s3:GetObject`/`s3:PutObject` on `property-management/*`. Legacy `/uploads/...` paths pointed at the ephemeral instance disk and are no longer served.
 - Accounting: `GET/POST /property-management/api/vouchers` (multipart `attachment`) and `POST /vouchers/:id/reverse` book double-entry journal entries through `propertyManagement/services/accountingService.js`; reversals create a `REV-<serial>` voucher with mirrored entries and adjust account balances. `POST /payments` (multipart `proofFile`) lets tenants submit a `pending` payment and admins/managers record a `paid` one (booked immediately as a rent receipt voucher for the property's owner); `PATCH /payments/:id/approve` books a pending one. `GET /payments` merges payment records with unlinked rent/deposit vouchers. `GET /accounting/transactions` is a voucher-derived ledger (receipt → income, owner payout → payout, other payment → expense), scoped to the owner's properties for owner accounts. Mutations require the admin or manager role; writes run in MongoDB transactions, so the database must be a replica set (Atlas is).
 - Properties carry a photo gallery (`image_urls`, up to 10 JPEG/PNG/WebP files of 5 MB each). `POST`/`PATCH /property-management/api/properties` accept `images` (multiple files; the legacy single `image` field still works) plus `imageUrls` (JSON array of retained photo URLs in display order). The first photo is the cover and is mirrored into `image_url` for older clients; a `PATCH` that sends neither `images` nor `imageUrls` leaves the gallery untouched. Owner and public property endpoints return `imageUrls`, falling back to the legacy single `image_url`.
+  Authenticated property lists also return `allImageKeys` (including unresolved legacy entries) and `ownershipRevision`. For concurrency-safe gallery edits, send `expectedImageUrls` as the original JSON array alongside the retained `imageUrls`; stale changes receive 409. Company admins can send the original `ownershipRevision` as `expectedOwnership` together with a complete `ownerships` array; valid owners must total 100%, and stale changes receive 409. These checks are optional for older clients. Files uploaded before a concurrent edit is detected may remain unattached in storage. New mobile editing requires these backend changes to be deployed.
 - Direct uploads are **not ready for release**. Backend runtime `PROPERTY_DIRECT_UPLOADS_ENABLED` defaults off; only the exact value `true` enables the authenticated presign route and the new contract `fileKey`, payment `proofKey` and voucher `attachmentKey` inputs. When disabled, those requests return 503. Legacy multipart and gallery `imageUrls` remain supported. The React frontend separately defaults to multipart; `VITE_PROPERTY_DIRECT_UPLOADS=true` is a build-time opt-in and requires the backend flag as well.
   - Presigned keys are bound to the uploader: `property-management/<folder>/<userId>/<uuid>.<ext>`. When a client submits `fileKey`/`proofKey`/`attachmentKey`, or a new key in the gallery `imageUrls`, the backend requires that shape for the matching folder, rejects keys issued to another account (403), and issues `s3:HeadObject` to confirm the object exists (400 otherwise; a 403 from S3 is treated the same because HEAD on a missing key returns 403 when the role lacks `s3:ListBucket`) with the content type, 1-byte-to-limit size and AES256 encryption the policy enforced (400 otherwise). Gallery edits may only retain stored keys already on that property record; any other stored key is rejected (400), and direct gallery keys return 503 while the flag is off. The instance role therefore also needs `s3:GetObject` (HeadObject) on `property-management/*`, which the existing grant covers.
   - Remaining release blockers: legacy `fileUrl`/external http(s) gallery values are still accepted as plain links; multipart still faces Lambda payload limits. The private AutoHub bucket CORS now allows POST/PUT/GET/HEAD from the production and local web origins and passed a real HTTP 204 presigned-POST/HEAD/delete smoke test.

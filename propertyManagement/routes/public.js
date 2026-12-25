@@ -15,7 +15,7 @@ const inquiryLimit = rateLimit({
 router.get("/properties", async (req, res) => {
   try {
     const { city, minPrice, maxPrice, type } = req.query;
-    let query = { status: { $in: ["شاغر", "Vacant"] } };
+    let query = { status: { $in: ["شاغر", "Vacant"] }, moderation_hidden: { $ne: true } };
 
     if (type) query.type = type;
     if (city) query.address = { $regex: city, $options: "i" };
@@ -49,7 +49,7 @@ router.get("/properties", async (req, res) => {
 router.get("/properties/:id", async (req, res) => {
   try {
     const property = await Property.findById(req.params.id);
-    if (!property || !["شاغر", "Vacant"].includes(property.status)) {
+    if (!property || property.moderation_hidden || !["شاغر", "Vacant"].includes(property.status)) {
       return res.status(404).json({ error: "Not found" });
     }
     res.json({
@@ -84,7 +84,7 @@ router.post("/inquiries", inquiryLimit, async (req, res) => {
   try {
     if (propertyId) {
       const property = await Property.findById(propertyId);
-      if (!property || !["شاغر", "Vacant"].includes(property.status)) {
+      if (!property || property.moderation_hidden || !["شاغر", "Vacant"].includes(property.status)) {
         return res.status(404).json({ error: "Available property not found" });
       }
     }

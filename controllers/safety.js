@@ -7,13 +7,15 @@ const autoMessages = require('../models/autoMessage');
 const groceryMessages = require('../models/groceryMessage');
 const { findParticipantThread } = require('../lib/safetyConversation');
 const { getPhotoUrl } = require('../lib/autoHubS3');
+const propertySafety = require('../lib/propertySafety');
+const propertyMessages = require('../models/propertyConversation');
 
-const listings = { auto: cars, groceries: products };
-const conversations = { auto: autoMessages, groceries: groceryMessages };
+const listings = { auto: cars, groceries: products, property: propertySafety };
+const conversations = { auto: autoMessages, groceries: groceryMessages, property: propertyMessages };
 const validId = mongoose.isValidObjectId;
 
 async function participant(req, res) {
-    if (!['auto', 'groceries'].includes(req.params.platform) || !validId(req.params.id)) {
+    if (!['auto', 'groceries', 'property'].includes(req.params.platform) || !validId(req.params.id)) {
         res.status(404).json({ status: 'fail', message: 'Conversation not found.' });
         return null;
     }
@@ -50,7 +52,8 @@ exports.setBlock = async (req, res, next) => {
 exports.report = async (req, res, next) => {
     const { platform } = req.params;
     const { kind, targetId, reason } = req.body || {};
-    if (!['auto', 'groceries'].includes(platform) || !['listing', 'conversation'].includes(kind) || !validId(targetId) ||
+    if (!['auto', 'groceries', 'property'].includes(platform) || !['listing', 'conversation'].includes(kind) ||
+        !validId(targetId) ||
         typeof reason !== 'string' || !reason.trim() || reason.trim().length > 1000) {
         return res.status(400).json({ status: 'fail', message: 'Choose a valid item and enter a reason of 1 to 1000 characters.' });
     }
@@ -61,7 +64,7 @@ exports.report = async (req, res, next) => {
             if (!found) return res.status(404).json({ status: 'fail', message: 'Conversation not found.' });
             reportedUserId = found.otherId;
         } else {
-            const item = await listings[platform].getContactTarget(targetId);
+            const item = await listings[platform].getContactTarget(targetId, req.account);
             if (!item) return res.status(404).json({ status: 'fail', message: 'Listing not found.' });
             reportedUserId = item.ownerId;
             if (!reportedUserId && item.email) {
@@ -93,7 +96,9 @@ exports.getReport = async (req, res, next) => {
         const store = report.kind === 'listing' ? listings[report.platform] : conversations[report.platform];
         const target = store ? await store.getByIdAdmin(report.targetId) : null;
         let photoUrls = [];
-        if (target && report.kind === 'listing') {
+        if (target && report.kind === 'listing' && report.platform === 'property') {
+            photoUrls = await propertySafety.photoUrls(target);
+        } else if (target && report.kind === 'listing') {
             const keys = report.platform === 'auto'
                 ? [target.mainImage, ...(target.photos || []), ...String(target.imagesFolder || '').split(';')]
                 : [target.mainPhoto, ...(target.photos || [])];
@@ -108,12 +113,14 @@ exports.getReport = async (req, res, next) => {
 
 exports.reviewReport = async (req, res, next) => {
     const { action } = req.body || {};
-    if (!validId(req.params.id) || !['dismiss', 'hide_listing', 'remove_conversation'].includes(action)) {
+    if (!validId(req.params.id) || !['dismiss', 'hide_listing', 'remove_conversation', 'restore_listing'].includes(action)) {
         return res.status(400).json({ status: 'fail', message: 'Choose a valid review action.' });
     }
     try {
         const report = await safety.getReport(req.params.id);
-        if (!report || report.status !== 'open') return res.status(404).json({ status: 'fail', message: 'Open report not found.' });
+        if (!report || (action === 'restore_listing'
+            ? !(report.platform === 'property' && report.status === 'actioned' && report.action === 'hide_listing')
+            : report.status !== 'open')) return res.status(404).json({ status: 'fail', message: 'Reviewable report not found.' });
         if ((action === 'hide_listing' && report.kind !== 'listing') ||
             (action === 'remove_conversation' && report.kind !== 'conversation')) {
             return res.status(400).json({ status: 'fail', message: 'Action does not match report type.' });
@@ -122,9 +129,13 @@ exports.reviewReport = async (req, res, next) => {
         let updated;
         try {
             await session.withTransaction(async () => {
-                updated = await safety.reviewReport(report._id, action === 'dismiss' ? 'dismissed' : 'actioned', action, req.admin.email, session);
+                updated = action === 'restore_listing'
+                    ? await safety.restoreReport(report._id, req.admin.email, session)
+                    : await safety.reviewReport(report._id, action === 'dismiss' ? 'dismissed' : 'actioned', action, req.admin.email, session);
                 if (!updated) return;
-                if (action === 'hide_listing') await listings[report.platform].hideByIdAdmin(report.targetId, session);
+                if (action === 'hide_listing' && report.platform === 'property') await propertySafety.setHiddenByIdAdmin(report.targetId, true, session);
+                else if (action === 'hide_listing') await listings[report.platform].hideByIdAdmin(report.targetId, session);
+                if (action === 'restore_listing') await propertySafety.setHiddenByIdAdmin(report.targetId, false, session);
                 if (action === 'remove_conversation') await conversations[report.platform].deleteByIdAdmin(report.targetId, session);
             });
         } finally { await session.endSession(); }

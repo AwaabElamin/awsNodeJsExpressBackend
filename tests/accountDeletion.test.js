@@ -46,6 +46,7 @@ mongoose.startSession = async () => ({
     endSession: async () => { ended = true; }
 });
 const AccountDeletion = require('../models/accountDeletion');
+mongoose.model('PropertyConversation').updateMany = store('propertyMessages').updateMany;
 const Review = mongoose.model('AccountDeletion');
 Review.init = async () => {};
 Review.findOneAndUpdate = (filter, update) => ({
@@ -70,6 +71,10 @@ test('personal deletion removes only owned listings and authored messages, retai
     const owner = calls.filter((call) => call.name === 'carMessages')[1];
     assert.deepEqual(owner.filter, { ownerId: account._id });
     assert.deepEqual(owner.update.$pull, { messages: { sender: 'owner' } });
+    const propertyVisitor = calls.find((call) => call.name === 'propertyMessages');
+    assert.deepEqual(propertyVisitor.update.$pull, { messages: { sender: 'visitor' } });
+    assert.equal(propertyVisitor.update.$set.visitorId, null);
+    assert.equal(propertyVisitor.update.$set.visitorEmail, '');
     assert.equal(calls.some((call) => call.name === 'clientprojects' && call.operation === 'deleteMany'), false);
     assert.deepEqual(calls.find((call) => call.name === 'experiences').filter.user.$in,
         [account.email, String(account._id), account._id]);

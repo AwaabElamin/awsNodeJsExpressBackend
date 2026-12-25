@@ -12,6 +12,7 @@ const userSchema = new mongoose.Schema({
     platforms: { type: [String], default: [] },
     isActive: { type: Boolean, default: true },
     deletionPending: { type: Boolean, default: false },
+    messagingRevision: { type: Number, default: 0 },
     contentPolicyVersion: { type: String, default: '' },
     contentPolicyAcceptedAt: { type: Date, default: null },
     warnings: {
@@ -170,6 +171,26 @@ class UserCollection {
             const foundedUser = await userModel.findOne({ email: email });
             return foundedUser;
         } catch (error) {
+            throw error;
+        }
+    }
+
+    static async findPropertyMessagingAdmin() {
+        return userModel.findOne({
+            username: 'admin', role: 'Admin', isActive: { $ne: false },
+            deletionPending: { $ne: true }, emailVerified: { $ne: false }
+        }).select('_id email').lean();
+    }
+
+    static async lockPropertyMessagingAccounts(adminId, visitorId, session) {
+        const available = { isActive: { $ne: false }, deletionPending: { $ne: true }, emailVerified: { $ne: false } };
+        const admin = await userModel.updateOne({ _id: adminId, username: 'admin', role: 'Admin', ...available },
+            { $inc: { messagingRevision: 1 } }, { session });
+        const visitor = await userModel.updateOne({ _id: visitorId, ...available },
+            { $inc: { messagingRevision: 1 } }, { session });
+        if (admin.matchedCount !== 1 || visitor.matchedCount !== 1) {
+            const error = new Error('One participant is no longer available.');
+            error.code = 'ACCOUNT_UNAVAILABLE';
             throw error;
         }
     }

@@ -58,6 +58,14 @@ test('personal deletion uses real transactions and S3 cleanup while retaining sh
                 await insert(connection.model(messages).collection, chat);
                 chats.push([connection.model(messages).collection, chat._id, connection.model(listings).collection, listing._id]);
             }
+            const propertyMessages = mongoose.model('PropertyConversation').collection;
+            const propertyChat = {
+                _id: new mongoose.Types.ObjectId(), propertyId: new mongoose.Types.ObjectId(),
+                ownerId: peer, visitorId: id, vehicleLabel: 'Disposable property',
+                visitorName: 'Disposable test', visitorEmail: account.email,
+                messages: [{ sender: 'visitor', body: 'Delete my message' }, { sender: 'owner', body: 'Preserve peer message' }]
+            };
+            await insert(propertyMessages, propertyChat);
             const result = await AccountDeletion.deletePersonalAccount(account);
             assert.equal(result.deleted, true);
             assert.equal(Boolean(result.reviewId), shared);
@@ -69,6 +77,10 @@ test('personal deletion uses real transactions and S3 cleanup while retaining sh
                 assert.equal(chat.visitorEmail, '');
                 assert.deepEqual(chat.messages.map(message => message.body), ['Preserve peer message']);
             }
+            const redactedPropertyChat = await propertyMessages.findOne({ _id: propertyChat._id });
+            assert.equal(redactedPropertyChat.visitorId, null);
+            assert.equal(redactedPropertyChat.visitorEmail, '');
+            assert.deepEqual(redactedPropertyChat.messages.map(message => message.body), ['Preserve peer message']);
             if (shared) assert.ok(await mongoose.connection.collection('clientprojects').findOne({ _id: project._id }));
             const remaining = await s3.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: `autohub/${id}/` }));
             assert.equal(remaining.KeyCount, 0);

@@ -66,14 +66,15 @@ const parseRetainedUrls = (raw) => {
 
 // Builds the final gallery: retained values first (in client order), then the
 // keys of newly stored uploads. Only S3 keys or http(s) URLs are accepted.
-const mergeImageUrls = (retained, uploadedKeys) => {
+const mergeImageUrls = (retained, uploadedKeys, existing = []) => {
   const seen = new Set();
+  const known = new Set(existing.map((value) => String(value).trim()));
   const result = [];
   for (const url of [...(retained || []), ...(Array.isArray(uploadedKeys) ? uploadedKeys : [])]) {
     if (typeof url !== "string") continue;
     const trimmed = url.trim();
     if (!trimmed || seen.has(trimmed)) continue;
-    if (!isStoredKey(trimmed) && !isHttpUrl(trimmed)) continue;
+    if (!known.has(trimmed) && !isStoredKey(trimmed) && !isHttpUrl(trimmed)) continue;
     seen.add(trimmed);
     result.push(trimmed);
     if (result.length >= MAX_PROPERTY_IMAGES) break;

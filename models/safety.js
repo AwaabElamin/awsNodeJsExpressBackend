@@ -6,7 +6,7 @@ const pairSchema = new mongoose.Schema({
     revision: { type: Number, default: 0 }
 }, { versionKey: false });
 const reportSchema = new mongoose.Schema({
-    platform: { type: String, enum: ['auto', 'groceries'], required: true },
+    platform: { type: String, enum: ['auto', 'groceries', 'property'], required: true },
     kind: { type: String, enum: ['listing', 'conversation'], required: true },
     targetId: { type: mongoose.Schema.Types.ObjectId, required: true },
     reporterId: { type: mongoose.Schema.Types.ObjectId, required: true },
@@ -67,12 +67,33 @@ class Safety {
     }
 
     static async createReport(data) { return Report.create(data); }
-    static async listReports() { return Report.find({ status: 'open' }).sort({ createdAt: 1 }).limit(200).lean(); }
+    static async listReports() {
+        const [open, hidden] = await Promise.all([
+            Report.find({ status: 'open' }).sort({ createdAt: 1 }).limit(200).lean(),
+            Report.find({ platform: 'property', status: 'actioned', action: 'hide_listing' })
+                .sort({ reviewedAt: -1 }).limit(200).lean()
+        ]);
+        return [...open, ...hidden];
+    }
     static async getReport(id) { return Report.findById(id).lean(); }
     static async reviewReport(id, status, action, reviewer, session) {
         return Report.findOneAndUpdate({ _id: id, status: 'open' }, {
             $set: { status, action, reviewedBy: reviewer, reviewedAt: new Date() }
         }, { new: true, session }).lean();
+    }
+    static async restoreReport(id, reviewer, session) {
+        const update = {
+            $set: { status: 'dismissed', action: 'restore_listing', reviewedBy: reviewer, reviewedAt: new Date() }
+        };
+        const restored = await Report.findOneAndUpdate(
+            { _id: id, platform: 'property', status: 'actioned', action: 'hide_listing' },
+            update, { new: true, session }
+        ).lean();
+        if (restored) await Report.updateMany(
+            { targetId: restored.targetId, platform: 'property', status: 'actioned', action: 'hide_listing' },
+            update, { session }
+        );
+        return restored;
     }
 }
 

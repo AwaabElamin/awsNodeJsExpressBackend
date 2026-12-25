@@ -7,11 +7,12 @@ function mockModule(name, exports) {
   require.cache[filename] = { id: filename, filename, loaded: true, exports };
 }
 
-const store = { created: null, updated: null, existing: null, deleted: null };
+const store = { created: null, updated: null, existing: null, deleted: null, race: false, admin: false, manager: false };
 const chain = (docs) => ({ populate: () => chain(docs), sort: async () => docs });
 
 mockModule("../propertyManagement/middleware/auth", (req, res, next) => {
-  req.userData = { userId: "owner-1", role: "owner" };
+  req.userData = { userId: "owner-1", role: store.admin ? "admin" : store.manager ? "manager" : "owner" };
+  req.companyAdmin = store.admin;
   next();
 });
 mockModule("../propertyManagement/models/Property", {
@@ -19,10 +20,17 @@ mockModule("../propertyManagement/models/Property", {
   find: () => chain(store.existing ? [store.existing] : []),
   findById: async () => store.existing,
   findByIdAndUpdate: async (id, update) => { store.updated = { id, update }; return store.existing; },
+  findOneAndUpdate: async (filter, update) => {
+    store.updated = { id: filter.$and[0]._id, filter, update };
+    return store.race ? null : store.existing;
+  },
   findByIdAndDelete: async (id) => { store.deleted = id; return store.existing; },
 });
 mockModule("../propertyManagement/models/Tenant", { findOne: async () => null });
-mockModule("../propertyManagement/models/User", { findById: async () => ({ email: "x@example.test" }) });
+mockModule("../propertyManagement/models/User", {
+  findById: async () => ({ email: "x@example.test" }),
+  find: () => ({ select: async () => [{ _id: "0123456789abcdef01234567", name: "New owner" }] }),
+});
 
 const files = require("../propertyManagement/services/propertyFiles");
 const propertiesRouter = require("../propertyManagement/routes/properties");
@@ -84,6 +92,12 @@ test("property uploads go to S3 and responses expose signed URLs plus retainable
     assert.deepEqual(store.created.image_urls, ["https://cdn.example.invalid/ext.jpg", puts[0].Key, puts[1].Key]);
     assert.equal(store.created.image_url, "https://cdn.example.invalid/ext.jpg");
     assert.equal(store.created.owner_id, "owner-1");
+    const ownerAssignment = new FormData();
+    ownerAssignment.append("ownerships", JSON.stringify([{ ownerId: "0123456789abcdef01234567", percentage: 100 }]));
+    assert.equal((await fetch(base, { method: "POST", body: ownerAssignment })).status, 403);
+    store.manager = true;
+    assert.equal((await fetch(base, { method: "POST", body: new FormData() })).status, 403);
+    store.manager = false;
 
     // Rejected types never reach S3.
     const bad = new FormData();
@@ -98,8 +112,29 @@ test("property uploads go to S3 and responses expose signed URLs plus retainable
     };
     const [listed] = await (await fetch(base)).json();
     assert.deepEqual(listed.imageKeys, [puts[0].Key, "https://cdn.example.invalid/ext.jpg"]);
+    assert.deepEqual(listed.allImageKeys, ["/uploads/dead.jpg", puts[0].Key, "https://cdn.example.invalid/ext.jpg"]);
     assert.deepEqual(listed.imageUrls, [`https://signed.example.invalid/${puts[0].Key}`, "https://cdn.example.invalid/ext.jpg"]);
     assert.equal(listed.imageUrl, listed.imageUrls[0]);
+
+    store.manager = true;
+    const unchangedOwners = new FormData();
+    unchangedOwners.append("ownerships", JSON.stringify([{ ownerId: "owner-1", percentage: 100 }]));
+    assert.equal((await fetch(`${base}/p1`, { method: "PATCH", body: unchangedOwners })).status, 200);
+    assert.equal(store.updated.update.$set.ownerships, undefined);
+    const reassignment = new FormData();
+    reassignment.append("ownerships", JSON.stringify([{ ownerId: "0123456789abcdef01234567", percentage: 100 }]));
+    assert.equal((await fetch(`${base}/p1`, { method: "PATCH", body: reassignment })).status, 403);
+    const rawReassignment = new FormData();
+    rawReassignment.append("owner_id", "0123456789abcdef01234567");
+    assert.equal((await fetch(`${base}/p1`, { method: "PATCH", body: rawReassignment })).status, 403);
+    const dottedReassignment = new FormData();
+    dottedReassignment.append("ownerships.0.ownerId", "0123456789abcdef01234567");
+    assert.equal((await fetch(`${base}/p1`, { method: "PATCH", body: dottedReassignment })).status, 403);
+    const moderationOverride = new FormData();
+    moderationOverride.append("moderation_hidden", "false");
+    assert.equal((await fetch(`${base}/p1`, { method: "PATCH", body: moderationOverride })).status, 403);
+    store.manager = false;
+    assert.equal((await fetch(`${base}/p1`, { method: "PATCH", body: rawReassignment })).status, 403);
 
     // Edit: client sends back keys (reordered, one removed) plus one new file.
     const patch = new FormData();
@@ -113,8 +148,27 @@ test("property uploads go to S3 and responses expose signed URLs plus retainable
     // Price-only edit leaves photos untouched.
     const priceOnly = new FormData();
     priceOnly.append("price", "1000");
+    priceOnly.append("subType", "");
     assert.equal((await fetch(`${base}/p1`, { method: "PATCH", body: priceOnly })).status, 200);
     assert.equal(store.updated.update.$set.image_urls, undefined);
+    assert.equal(store.updated.update.$set.sub_type, "");
+    assert.equal(puts.length, 3);
+
+    // A mobile gallery edit preserves unresolved legacy paths and rejects stale revisions.
+    const safeEdit = new FormData();
+    safeEdit.append("expectedImageUrls", JSON.stringify(store.existing.image_urls));
+    safeEdit.append("imageUrls", JSON.stringify(["/uploads/dead.jpg", puts[0].Key]));
+    assert.equal((await fetch(`${base}/p1`, { method: "PATCH", body: safeEdit })).status, 200);
+    assert.deepEqual(store.updated.update.$set.image_urls, ["/uploads/dead.jpg", puts[0].Key]);
+    assert.deepEqual(store.updated.filter.$and[1].image_urls, store.existing.image_urls);
+    store.race = true;
+    assert.equal((await fetch(`${base}/p1`, { method: "PATCH", body: safeEdit })).status, 409);
+    store.race = false;
+    const stale = new FormData();
+    stale.append("expectedImageUrls", JSON.stringify(["stale"]));
+    stale.append("imageUrls", "[]");
+    stale.append("images", new Blob([Buffer.from("webp")], { type: "image/webp" }), "stale.webp");
+    assert.equal((await fetch(`${base}/p1`, { method: "PATCH", body: stale })).status, 409);
     assert.equal(puts.length, 3);
 
     // Gallery keys are bound: stored keys must already be on the record, and any
@@ -160,6 +214,31 @@ test("property uploads go to S3 and responses expose signed URLs plus retainable
     assert.equal((await createWith([ownKey, "https://cdn.example.invalid/new.jpg"])).status, 400);
     assert.equal((await createWith([ownKey])).status, 201);
     assert.deepEqual(store.created.image_urls, [ownKey]);
+
+    // Administrator ownership edits are validated and guarded against concurrent changes.
+    const ownerForm = () => {
+      const form = new FormData();
+      form.append("expectedOwnership", JSON.stringify({ ownerId: "owner-1", ownerships: [] }));
+      form.append("ownerships", JSON.stringify([{ ownerId: "0123456789abcdef01234567", percentage: 100 }]));
+      return form;
+    };
+    assert.equal((await fetch(`${base}/p1`, { method: "PATCH", body: ownerForm() })).status, 403);
+    store.admin = true;
+    assert.equal((await fetch(`${base}/p1`, { method: "PATCH", body: ownerForm() })).status, 200);
+    assert.equal(store.updated.update.$set.owner_id, "0123456789abcdef01234567");
+    assert.equal(store.updated.update.$set.ownerships[0].ownerName, "New owner");
+    const invalidOwner = new FormData();
+    invalidOwner.append("expectedOwnership", JSON.stringify({ ownerId: "owner-1", ownerships: [] }));
+    invalidOwner.append("ownerships", JSON.stringify([{ ownerId: "ffffffffffffffffffffffff", percentage: 100 }]));
+    assert.equal((await fetch(`${base}/p1`, { method: "PATCH", body: invalidOwner })).status, 400);
+    const staleOwner = new FormData();
+    staleOwner.append("expectedOwnership", JSON.stringify({ ownerId: "someone-else", ownerships: [] }));
+    staleOwner.append("ownerships", JSON.stringify([{ ownerId: "0123456789abcdef01234567", percentage: 100 }]));
+    assert.equal((await fetch(`${base}/p1`, { method: "PATCH", body: staleOwner })).status, 409);
+    store.race = true;
+    assert.equal((await fetch(`${base}/p1`, { method: "PATCH", body: ownerForm() })).status, 409);
+    store.race = false;
+    store.admin = false;
 
     // A foreign owner cannot patch or delete the property.
     store.existing.owner_id = { _id: "owner-2", name: "Other owner" };

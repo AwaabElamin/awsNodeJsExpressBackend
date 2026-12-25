@@ -2,7 +2,7 @@
 
 Capilot do not know how to setup paypal button
 
-Updated: 2026-12-14
+Updated: 2026-12-25
 
 Auto-update policy:
 - Update this file at the end of every completed request.
@@ -10,6 +10,33 @@ Auto-update policy:
 - Purpose: give an instant answer to "what was last task we did?" after reopen.
 
 Last task:
+- **IN PROGRESS — 2026-12-25 (production deployment):** User approved backend and website deployment, shared property changes including manager restrictions, and verified changes to `main` if required; no new Android release. AWS login and Docker are working; the production API uses the existing Lambda image. Backend suite passed 125 with 3 opt-in skips; property messaging/moderation/deletion and existing vehicle/grocery chats passed real transaction tests on a disposable local MongoDB replica set. Mobile tests passed 28. No production deployment, commit or push yet; changes remain uncommitted on `dev`.
+
+Previous task:
+- **COMPLETED LOCALLY / VALIDATION PENDING — 2026-12-25 (property messaging):** Added primary-account property conversation routes, designated-admin and participant authorization, consent/rate limits, transactional blocking and account availability checks, conversation reports/moderation, and account-deletion redaction. The native frontend now uses these undeployed routes. Preserve the configured admin account ID; replacement requires a safety-reviewed transfer. Backend tests passed 125 with 2 skipped, including a synthetic HTTP flow; mobile tests passed (28), frontend lint/build and iOS-preview/default-Android JavaScript exports passed (existing web chunk warning). Real database transactions, authenticated operations and moderation are unverified; device/simulator testing was deferred. No deployment, signed build or submission; changes remain uncommitted on `dev`.
+
+Previous task:
+- **IN PROGRESS — 2026-12-25 (native property safety):** Added authenticated property reports to the existing safety workflow, transactional admin hide/restore and public listing/detail/inquiry exclusion for hidden properties. Property and default databases must share a MongoDB client; signed photo links can remain usable until expiry. Backend tests passed 117 with 2 skipped; frontend mobile tests passed (27), iOS preview/default Android JavaScript exports and frontend lint/build passed (existing chunk-size warning). Mocked browser moderation verification timed out; no real authenticated or Mongo transaction check, deployment or submission. User deferred device/simulator testing; moderation operations and release readiness remain to be verified. Changes are uncommitted on `dev`.
+
+Previous task:
+- **IN PROGRESS — 2026-12-25 (native property editing):** Added authenticated complete photo-key and ownership revision responses, guarded property gallery and company-admin ownership updates against stale revisions, retained unresolved legacy photo keys, and supported clearing subtype. The frontend native preview uses these undeployed API changes. At the owner's choice, the backend restricts manager creation and ownership changes while retaining owners' own creation flow; this changes manager permissions for all API clients once deployed. Backend suite passed 113 with 2 skips and focused property tests passed; frontend mobile tests passed (27), iOS preview/default Android JavaScript exports and frontend lint/build passed (existing chunk-size warning). No real Mongo/S3 concurrency test, authenticated mutation, device/simulator test, deployment or submission. Uploaded files may remain unattached after a concurrent update; property safety review remains. Changes are uncommitted on `dev`.
+
+Previous task:
+- **IN PROGRESS / NO API CHANGE — 2026-12-25:** The frontend `mobile` preview now includes native account, vehicle/grocery messaging and seller flows, public property inquiries and property-office listing management using existing backend endpoints. Editing existing property photos or ownership and manager property creation remain unsupported. Frontend mobile tests passed (27); iOS preview/default Android JavaScript exports and frontend lint/build passed (existing chunk-size warning). No backend code, data, tests or deployment changed; no authenticated end-to-end operation, photo upload, iPhone/simulator test, signed build or submission. Frontend and task-record changes remain uncommitted; native app remains incomplete.
+
+Previous task:
+- **IN PROGRESS / NO API CHANGE — 2026-12-25:** The frontend mobile project added a disabled-by-default iOS marketplace browsing and in-memory sign-in preview. Eleven mobile tests passed, the iOS preview and default Android JavaScript bundles compiled, frontend build/lint passed (existing chunk-size warning), and mapping live public listings for all three markets succeeded. No backend code, data, tests or deployment changed; no real sign-in or iPhone/simulator test was performed. Account creation, messaging, listing management and iOS release remain outstanding; changes and task records are uncommitted.
+
+Previous task:
+- **IN PROGRESS / NO API CHANGE — 2026-12-25:** The frontend mobile project added an unconnected native data client for public vehicle, grocery and property listings. All 7 mobile tests passed and read-only checks of the three live public endpoints succeeded. No backend code, data, tests or deployment changed. Native screens, accounts, messaging, listing management, device testing and iOS release remain outstanding; frontend changes and task records are uncommitted.
+
+Previous task:
+- **COMPLETED LOCALLY / NO API CHANGE — 2026-12-25:** The frontend mobile shell adds an iOS Share button for selected public pages, stripping query strings and fragments. Its 5 mobile tests, iOS/Android JavaScript exports, frontend build and lint passed; the build retained an existing chunk-size warning. No backend code, data, tests or deployment changed. iPhone/simulator share-sheet testing, signed iOS build and App Store submission remain outstanding; frontend changes and task records are uncommitted.
+
+Previous task:
+- **COMPLETED / NO API CHANGE — 2026-12-20:** Frontend published the owner-approved Terms of Service page and footer link; dev/main build and lint and local/live desktop/mobile browser checks passed. Google Play saved the app-level Trader declaration and Terms URL; quick checks are pending before review. No backend code, tests or deployment; this task record is uncommitted.
+
+Previous task:
 - **COMPLETED LOCALLY / NO API CHANGE — 2026-12-14:** Frontend mobile preview now runs in persistent local Expo Go LAN mode on port 8081, using the unchanged deployed website and its existing backend. Metro/Android SDK 54 manifest and the compiled 4,674,586-byte Android bundle were verified; four frontend mobile tests passed. No backend code, data, configuration or deployment changes; no new backend tests needed/run. No emulator or physical phone execution/screenshots verified, and Expo Go does not replace the signed Play app or qualifying closed testing. Updated task records remain uncommitted for this request; prior production/Google Play blockers remain.
 
 Previous task:

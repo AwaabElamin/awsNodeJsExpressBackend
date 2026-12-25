@@ -47,6 +47,15 @@ mock('../models/autoUsedCar', { getContactTarget: async () => ({ _id: ids.item, 
 mock('../models/groceryProduct', { getContactTarget: async () => ({ _id: ids.item, ownerId: ids.owner, title: 'Product' }) });
 mock('../models/autoMessage', messageStore);
 mock('../models/groceryMessage', messageStore);
+mock('../models/propertyConversation', messageStore);
+let propertyHidden;
+const propertySafety = {
+    getContactTarget: async (_id, user) => ({ ownerId: String(user._id) === String(ids.owner) ? ids.owner : undefined }),
+    setHiddenByIdAdmin: async (_id, hidden, session) => { assert.ok(session); propertyHidden = hidden; },
+    getByIdAdmin: async () => ({ _id: ids.item }),
+    photoUrls: async () => []
+};
+mock('../lib/propertySafety', propertySafety);
 const controller = require('../controllers/safety');
 const auto = require('../controllers/autoMessages');
 const grocery = require('../controllers/groceryMessages');
@@ -76,6 +85,54 @@ test('only participants can block or report a conversation; report inputs are va
         await controller.report({ ...req(platform, ids.owner), body: { kind: 'listing', targetId: ids.item, reason: 'Own listing' } }, res, assert.ifError);
         assert.equal(res.statusCode, 400);
     }
+});
+
+test('property listings and participant conversations can be reported and reviewed', async () => {
+    let res = response();
+    await controller.report({ ...req('property', ids.visitor), body: { kind: 'listing', targetId: ids.item, reason: 'Misleading' } }, res, assert.ifError);
+    assert.equal(res.statusCode, 201);
+    assert.equal(savedReport.platform, 'property');
+    res = response();
+    await controller.report({ ...req('property', ids.owner), body: { kind: 'listing', targetId: ids.item, reason: 'Own listing' } }, res, assert.ifError);
+    assert.equal(res.statusCode, 400);
+    res = response();
+    await controller.report({ ...req('property', ids.stranger), body: { kind: 'conversation', targetId: ids.item, reason: 'Abuse' } }, res, assert.ifError);
+    assert.equal(res.statusCode, 404);
+    res = response();
+    await controller.report({ ...req('property', ids.visitor), body: { kind: 'conversation', targetId: ids.item, reason: 'Abuse' } }, res, assert.ifError);
+    assert.equal(res.statusCode, 201);
+    assert.equal(savedReport.kind, 'conversation');
+    assert.equal(String(savedReport.reportedUserId), String(ids.owner));
+
+    const originalStart = mongoose.connection.startSession;
+    const session = { withTransaction: async fn => fn(), endSession: async () => {} };
+    mongoose.connection.startSession = async () => session;
+    let report = { _id: ids.item, targetId: ids.item, platform: 'property', kind: 'listing', status: 'open' };
+    safety.getReport = async () => report;
+    safety.reviewReport = async () => ({ ...report, status: 'actioned', action: 'hide_listing' });
+    safety.restoreReport = async () => ({ ...report, status: 'dismissed', action: 'restore_listing' });
+    try {
+        res = response();
+        await controller.reviewReport({ params: { id: String(ids.item) }, body: { action: 'hide_listing' }, admin: { email: 'admin@example.invalid' } }, res, assert.ifError);
+        assert.equal(res.statusCode, 200);
+        assert.equal(propertyHidden, true);
+        report = { ...report, status: 'actioned', action: 'hide_listing' };
+        res = response();
+        await controller.reviewReport({ params: { id: String(ids.item) }, body: { action: 'restore_listing' }, admin: { email: 'admin@example.invalid' } }, res, assert.ifError);
+        assert.equal(res.statusCode, 200);
+        assert.equal(propertyHidden, false);
+        report = { ...report, status: 'open', kind: 'conversation' };
+        let removed = false;
+        messageStore.deleteByIdAdmin = async (id, passedSession) => {
+            assert.equal(String(id), String(ids.item));
+            assert.equal(passedSession, session);
+            removed = true;
+        };
+        res = response();
+        await controller.reviewReport({ params: { id: String(ids.item) }, body: { action: 'remove_conversation' }, admin: { email: 'admin@example.invalid' } }, res, assert.ifError);
+        assert.equal(res.statusCode, 200);
+        assert.equal(removed, true);
+    } finally { mongoose.connection.startSession = originalStart; }
 });
 
 test('blocks reject both initial and follow-up messages in both marketplaces and unblock restores sending', async () => {

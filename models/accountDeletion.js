@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const mongoose = require('mongoose');
 const DB = require('../lib/db');
 const { deleteAccountMedia } = require('../lib/accountDeletionMedia');
+require('./propertyConversation');
 
 const reviewSchema = new mongoose.Schema({
     userId: { type: mongoose.Schema.Types.ObjectId, required: true, unique: true },
@@ -23,7 +24,7 @@ function getStore(connection, name) {
     return store;
 }
 
-async function redactMessages(store, account, session) {
+async function redactMessages(store, account, session, clearVisitorId = false) {
     const visitorFilter = {
         $or: [
             { visitorId: account._id },
@@ -31,7 +32,7 @@ async function redactMessages(store, account, session) {
         ]
     };
     await store.updateMany(visitorFilter, {
-        $set: { visitorName: 'Deleted account', visitorEmail: '' },
+        $set: { visitorName: 'Deleted account', visitorEmail: '', ...(clearVisitorId ? { visitorId: null } : {}) },
         $pull: { messages: { sender: 'visitor' } }
     }, { session });
     await store.updateMany({ ownerId: account._id }, {
@@ -55,6 +56,7 @@ class AccountDeletion {
         const carMessages = getStore(DB.getConnection('carshop'), 'autoMessages');
         const groceries = getStore(DB.getConnection('groceries'), 'GroceryProduct');
         const groceryMessages = getStore(DB.getConnection('groceries'), 'GroceryMessage');
+        const propertyMessages = getStore(mongoose.connection, 'PropertyConversation');
         await reviewModel.init();
         const locked = await User.findOneAndUpdate({
             _id: account._id,
@@ -89,6 +91,7 @@ class AccountDeletion {
                 await groceries.deleteMany(ownedListings, { session });
                 await redactMessages(carMessages, account, session);
                 await redactMessages(groceryMessages, account, session);
+                await redactMessages(propertyMessages, account, session, true);
                 await mongoose.connection.collection('educations').deleteMany({ email: account.email }, { session });
                 await mongoose.connection.collection('experiences').deleteMany({
                     user: { $in: [account.email, String(account._id), account._id] }
